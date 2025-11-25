@@ -13,7 +13,7 @@ public class SmartWebViewClient extends WebViewClient {
     private final String originalDomain;
     // Regex for video files: .m3u8, .mp4, .mkv, .webm
     // Exclude segments: .ts, .m4s
-    private static final Pattern VIDEO_PATTERN = Pattern.compile(".*\\.(m3u8|mp4|mkv|webm)(\\?.*)?$",
+    private static final Pattern VIDEO_PATTERN = Pattern.compile(".*\\.(m3u8|mp4|mkv|webm|mpd)(\\?.*)?$",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern SEGMENT_PATTERN = Pattern.compile(".*\\.(ts|m4s)(\\?.*)?$", Pattern.CASE_INSENSITIVE);
 

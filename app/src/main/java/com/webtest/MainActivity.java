@@ -20,8 +20,12 @@ public class MainActivity extends AppCompatActivity {
     private TextView statusLog;
     private ProgressBar progressBar;
     private static final String TAG = "WebTest";
-//    private static final String TARGET_URL = "https://cima4u.info"; // Example Cloudflare site
-    private static final String TARGET_URL = "https://cima4u.info/%d9%85%d8%b3%d9%84%d8%b3%d9%84-%d8%ad%d9%84%d9%85-%d8%a7%d8%b4%d8%b1%d9%81-%d8%a7%d9%84%d9%85%d9%88%d8%b3%d9%85-%d8%a7%d9%84%d8%ab%d8%a7%d9%86%d9%8a-%d8%a7%d9%84%d8%ad%d9%84%d9%82%d8%a9-4-%d9%85%d8%aa/?wat=1"; // Example Cloudflare site
+    // private static final String TARGET_URL = "https://cima4u.info"; // Example
+    // Cloudflare site
+    private static final String TARGET_URL = "https://www.laroza.now/search.php?keywords=%D8%A7%D9%8A%D9%84%D9%88%D9%84&video-id="; // Example
+//    private static final String TARGET_URL = "https://www.faselhds.biz/movies"; // Example
+    // Cloudflare
+    // site
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -100,6 +104,10 @@ public class MainActivity extends AppCompatActivity {
     public void onHtmlExtracted(String html, String jsCookies) {
         runOnUiThread(() -> {
             String url = webView.getUrl();
+            if (url == null) {
+                logStatus("WARNING: WebView URL is null, cannot extract cookies.");
+                return;
+            }
             String cookies = android.webkit.CookieManager.getInstance().getCookie(url);
             logStatus("HTML Extracted (" + html.length() + " chars)");
             logStatus("Cookies: " + cookies);
@@ -113,11 +121,53 @@ public class MainActivity extends AppCompatActivity {
     }
 
     public void onVideoDetected(String url) {
-        runOnUiThread(() -> {
-            logStatus("VIDEO DETECTED: " + url);
-            Toast.makeText(this, "Video Found!", Toast.LENGTH_SHORT).show();
-            // Here you would handle the video link
-        });
+        // Capture values on UI thread
+        final String userAgent = webView.getSettings().getUserAgentString();
+        final String currentUrl = webView.getUrl();
+        final String cookies = (currentUrl != null) ? android.webkit.CookieManager.getInstance().getCookie(currentUrl)
+                : null;
+
+        // Run network check on background thread
+        new Thread(() -> {
+            try {
+                java.net.HttpURLConnection connection = (java.net.HttpURLConnection) new java.net.URL(url)
+                        .openConnection();
+                connection.setRequestMethod("HEAD");
+
+                // Add cookies if available
+                if (cookies != null) {
+                    connection.setRequestProperty("Cookie", cookies);
+                }
+                connection.setRequestProperty("User-Agent", userAgent);
+
+                connection.connect();
+                long contentLength = connection.getContentLengthLong();
+                connection.disconnect();
+
+                // Filter out videos smaller than 5MB (5 * 1024 * 1024 bytes)
+                if (contentLength > 0 && contentLength < 5 * 1024 * 1024) {
+                    runOnUiThread(() -> logStatus("IGNORED AD (Size: " + contentLength + " bytes): " + url));
+                    return;
+                }
+
+                // If valid, launch player on UI thread
+                runOnUiThread(() -> {
+                    logStatus("VIDEO DETECTED (Size: " + (contentLength > 0 ? contentLength : "Unknown") + "): " + url);
+
+                    // Launch PlayerActivity
+                    android.content.Intent intent = new android.content.Intent(this, PlayerActivity.class);
+                    intent.putExtra("VIDEO_URL", url);
+                    intent.putExtra("COOKIES", cookies);
+
+                    startActivity(intent);
+                    Toast.makeText(this, "Video Found!", Toast.LENGTH_SHORT).show();
+                });
+
+            } catch (Exception e) {
+                e.printStackTrace();
+                runOnUiThread(() -> logStatus("Error checking video size: " + e.getMessage()));
+            }
+        }).start();
     }
 
     @Override
