@@ -18,4 +18,9 @@ public class WebAppInterface {
     public void onCloudflareDetected(boolean isDetected) {
         mContext.onCloudflareDetected(isDetected);
     }
+
+    @JavascriptInterface
+    public void onVideoElementDetected(String url) {
+        mContext.onVideoDetected(url);
+    }
 }

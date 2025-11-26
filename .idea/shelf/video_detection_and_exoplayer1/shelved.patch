@@ -1,0 +1,1206 @@
+Index: .idea/shelf/video_detection_and_exoplayer.xml
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/.idea/shelf/video_detection_and_exoplayer.xml b/.idea/shelf/video_detection_and_exoplayer.xml
+new file mode 100644
+--- /dev/null	(date 1764155445076)
++++ b/.idea/shelf/video_detection_and_exoplayer.xml	(date 1764155445076)
+@@ -0,0 +1,4 @@
++<changelist name="video_detection_and_exoplayer" date="1764155165933" recycled="false">
++  <option name="PATH" value="$PROJECT_DIR$/.idea/shelf/video_detection_and_exoplayer/shelved.patch" />
++  <option name="DESCRIPTION" value="video detection and exoplayer" />
++</changelist>
+\ No newline at end of file
+Index: app/src/main/java/com/webtest/MainActivity.java
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.BaseRevisionTextPatchEP
+<+>package com.webtest;\n\nimport android.annotation.SuppressLint;\nimport android.app.AlertDialog;\nimport android.net.Uri;\nimport android.os.Bundle;\nimport android.util.Log;\nimport android.view.View;\nimport android.webkit.CookieManager;\nimport android.webkit.WebSettings;\nimport android.webkit.WebView;\nimport android.widget.ProgressBar;\nimport android.widget.TextView;\nimport android.widget.Toast;\nimport androidx.appcompat.app.AppCompatActivity;\n\npublic class MainActivity extends AppCompatActivity {\n\n    private WebView webView;\n    private TextView statusLog;\n    private ProgressBar progressBar;\n    private static final String TAG = \"WebTest\";\n    // private static final String TARGET_URL = \"https://cima4u.info\"; // Example\n    // Cloudflare site\n    private static final String TARGET_URL = \"https://www.laroza.now/search.php?keywords=%D8%A7%D9%8A%D9%84%D9%88%D9%84&video-id=\"; // Example\n//    private static final String TARGET_URL = \"https://www.faselhds.biz/movies\"; // Example\n    // Cloudflare\n    // site\n\n    @SuppressLint(\"SetJavaScriptEnabled\")\n    @Override\n    protected void onCreate(Bundle savedInstanceState) {\n        super.onCreate(savedInstanceState);\n        setContentView(R.layout.activity_main);\n\n        webView = findViewById(R.id.webView);\n        statusLog = findViewById(R.id.statusLog);\n        progressBar = findViewById(R.id.progressBar);\n\n        setupWebView();\n\n        logStatus(\"Starting... Loading \" + TARGET_URL);\n        webView.loadUrl(TARGET_URL);\n    }\n\n    @SuppressLint(\"SetJavaScriptEnabled\")\n    private void setupWebView() {\n        WebSettings settings = webView.getSettings();\n        settings.setJavaScriptEnabled(true);\n        settings.setDomStorageEnabled(true);\n        settings.setDatabaseEnabled(true);\n        settings.setUseWideViewPort(true);\n        settings.setLoadWithOverviewMode(true);\n\n        // Hardware acceleration for Android TV\n        // Switched to SOFTWARE to fix 'No available adapters' and Vulkan errors on some\n        // devices/emulators\n        webView.setLayerType(View.LAYER_TYPE_SOFTWARE, null);\n\n        // Use a modern Android User Agent to avoid platform mismatch triggers\n        settings.setUserAgentString(\n                \"Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36\");\n\n        // Enable Mixed Content (HTTP/HTTPS)\n        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);\n        settings.setJavaScriptCanOpenWindowsAutomatically(true);\n\n        // Cookie Manager\n        CookieManager.getInstance().setAcceptCookie(true);\n        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);\n\n        webView.addJavascriptInterface(new WebAppInterface(this), \"Android\");\n        webView.setWebViewClient(new SmartWebViewClient(this, Uri.parse(TARGET_URL).getHost()));\n    }\n\n    public void logStatus(String message) {\n        runOnUiThread(() -> {\n            statusLog.setText(message + \"\\n\" + statusLog.getText());\n            Log.d(TAG, message);\n        });\n    }\n\n    public void showRedirectionDialog(String url) {\n        runOnUiThread(() -> {\n            new AlertDialog.Builder(this)\n                    .setTitle(\"External Link\")\n                    .setMessage(\"Do you want to visit: \" + url)\n                    .setPositiveButton(\"Yes\", (dialog, which) -> webView.loadUrl(url))\n                    .setNegativeButton(\"No\", null)\n                    .show();\n        });\n    }\n\n    public void onCloudflareDetected(boolean isDetected) {\n        runOnUiThread(() -> {\n            if (isDetected) {\n                logStatus(\"Cloudflare Check Detected... Waiting...\");\n            } else {\n                logStatus(\"Cloudflare Check Passed!\");\n            }\n        });\n    }\n\n    public void onHtmlExtracted(String html, String jsCookies) {\n        runOnUiThread(() -> {\n            String url = webView.getUrl();\n            if (url == null) {\n                logStatus(\"WARNING: WebView URL is null, cannot extract cookies.\");\n                return;\n            }\n            String cookies = android.webkit.CookieManager.getInstance().getCookie(url);\n            logStatus(\"HTML Extracted (\" + html.length() + \" chars)\");\n            logStatus(\"Cookies: \" + cookies);\n\n            if (cookies != null && cookies.contains(\"cf_clearance\")) {\n                logStatus(\"SUCCESS: cf_clearance found!\");\n            } else {\n                logStatus(\"WARNING: cf_clearance NOT found yet.\");\n            }\n        });\n    }\n\n    public void onVideoDetected(String url) {\n        // Capture values on UI thread\n        final String userAgent = webView.getSettings().getUserAgentString();\n        final String currentUrl = webView.getUrl();\n        final String cookies = (currentUrl != null) ? android.webkit.CookieManager.getInstance().getCookie(currentUrl)\n                : null;\n\n        // Run network check on background thread\n        new Thread(() -> {\n            try {\n                java.net.HttpURLConnection connection = (java.net.HttpURLConnection) new java.net.URL(url)\n                        .openConnection();\n                connection.setRequestMethod(\"HEAD\");\n\n                // Add cookies if available\n                if (cookies != null) {\n                    connection.setRequestProperty(\"Cookie\", cookies);\n                }\n                connection.setRequestProperty(\"User-Agent\", userAgent);\n\n                connection.connect();\n                long contentLength = connection.getContentLengthLong();\n                connection.disconnect();\n\n                // Filter out videos smaller than 5MB (5 * 1024 * 1024 bytes)\n                if (contentLength > 0 && contentLength < 5 * 1024 * 1024) {\n                    runOnUiThread(() -> logStatus(\"IGNORED AD (Size: \" + contentLength + \" bytes): \" + url));\n                    return;\n                }\n\n                // If valid, launch player on UI thread\n                runOnUiThread(() -> {\n                    logStatus(\"VIDEO DETECTED (Size: \" + (contentLength > 0 ? contentLength : \"Unknown\") + \"): \" + url);\n\n                    // Launch PlayerActivity\n                    android.content.Intent intent = new android.content.Intent(this, PlayerActivity.class);\n                    intent.putExtra(\"VIDEO_URL\", url);\n                    intent.putExtra(\"COOKIES\", cookies);\n\n                    startActivity(intent);\n                    Toast.makeText(this, \"Video Found!\", Toast.LENGTH_SHORT).show();\n                });\n\n            } catch (Exception e) {\n                e.printStackTrace();\n                runOnUiThread(() -> logStatus(\"Error checking video size: \" + e.getMessage()));\n            }\n        }).start();\n    }\n\n    @Override\n    public void onBackPressed() {\n        if (webView.canGoBack()) {\n            webView.goBack();\n        } else {\n            super.onBackPressed();\n        }\n    }\n}
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/app/src/main/java/com/webtest/MainActivity.java b/app/src/main/java/com/webtest/MainActivity.java
+--- a/app/src/main/java/com/webtest/MainActivity.java	(revision e43063316e867d576524f30e17e3992d8d96e133)
++++ b/app/src/main/java/com/webtest/MainActivity.java	(date 1764165497156)
+@@ -22,11 +22,17 @@
+     private static final String TAG = "WebTest";
+     // private static final String TARGET_URL = "https://cima4u.info"; // Example
+     // Cloudflare site
+-    private static final String TARGET_URL = "https://www.laroza.now/search.php?keywords=%D8%A7%D9%8A%D9%84%D9%88%D9%84&video-id="; // Example
+-//    private static final String TARGET_URL = "https://www.faselhds.biz/movies"; // Example
++    private static final String TARGET_URL = "https://z.laroza.now/search.php?keywords=%D8%A7%D9%8A%D9%84%D9%88%D9%84"; // Example
++    // private static final String TARGET_URL = "https://www.faselhds.biz/movies";
++    // // Example
+     // Cloudflare
+     // site
+ 
++    private String cookies = "";
++    private String currentUrl = "";
++    private java.util.Map<String, java.util.Map<String, String>> videoHeadersMap = new java.util.HashMap<>();
++    private String lastDetectedVideoUrl = ""; // Prevent duplicate launches
++
+     @SuppressLint("SetJavaScriptEnabled")
+     @Override
+     protected void onCreate(Bundle savedInstanceState) {
+@@ -40,6 +46,14 @@
+         setupWebView();
+ 
+         logStatus("Starting... Loading " + TARGET_URL);
++
++        // Optional: Clear cookies for fresh session (comment out to keep existing
++        // cookies)
++        // Uncomment the lines below if you want to start fresh each time
++        // CookieManager.getInstance().removeAllCookies(null);
++        // CookieManager.getInstance().flush();
++        // android.webkit.WebStorage.getInstance().deleteAllData();
++
+         webView.loadUrl(TARGET_URL);
+     }
+ 
+@@ -52,25 +66,35 @@
+         settings.setUseWideViewPort(true);
+         settings.setLoadWithOverviewMode(true);
+ 
+-        // Hardware acceleration for Android TV
+-        // Switched to SOFTWARE to fix 'No available adapters' and Vulkan errors on some
+-        // devices/emulators
+-        webView.setLayerType(View.LAYER_TYPE_SOFTWARE, null);
++        // Hardware acceleration for better JavaScript performance
++        // This helps with Cloudflare's JavaScript challenges
++        webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+ 
+-        // Use a modern Android User Agent to avoid platform mismatch triggers
++        // Modern Chrome Mobile User-Agent Strategy:
++        // Use a realistic Chrome mobile user-agent to avoid bot detection.
++        // This mimics a real mobile browser and helps bypass Cloudflare protection.
+         settings.setUserAgentString(
+-                "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36");
++                // CRITICAL: This User-Agent MUST match the Cronet version used in
++                // PlayerActivity
++                // Cronet 142.0.7432.0 sends "Chromium";v="142" in Client Hints.
++                // If this string says "Chrome/120", Cloudflare detects the mismatch and blocks
++                // it.
++                "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.7432.0 Mobile Safari/537.36");
+ 
+         // Enable Mixed Content (HTTP/HTTPS)
+         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+         settings.setJavaScriptCanOpenWindowsAutomatically(true);
+ 
+-        // Cookie Manager
+-        CookieManager.getInstance().setAcceptCookie(true);
+-        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
++        // Cookie Manager - Enable persistence for Cloudflare cookies
++        CookieManager cookieManager = CookieManager.getInstance();
++        cookieManager.setAcceptCookie(true);
++        cookieManager.setAcceptThirdPartyCookies(webView, true);
++        // Ensure cookies are persisted to disk
++        cookieManager.flush();
+ 
+         webView.addJavascriptInterface(new WebAppInterface(this), "Android");
+-        webView.setWebViewClient(new SmartWebViewClient(this, Uri.parse(TARGET_URL).getHost()));
++        // Set Custom WebViewClient
++        webView.setWebViewClient(new SmartWebViewClient(this, "laroza.now", settings.getUserAgentString()));
+     }
+ 
+     public void logStatus(String message) {
+@@ -91,10 +115,12 @@
+         });
+     }
+ 
+-    public void onCloudflareDetected(boolean isDetected) {
++    public void onCloudflareDetected(boolean detected) {
+         runOnUiThread(() -> {
+-            if (isDetected) {
+-                logStatus("Cloudflare Check Detected... Waiting...");
++            if (detected) {
++                logStatus("Cloudflare Challenge Detected!");
++                Toast.makeText(this, "Please update 'Android System WebView' from Play Store", Toast.LENGTH_LONG)
++                        .show();
+             } else {
+                 logStatus("Cloudflare Check Passed!");
+             }
+@@ -120,54 +146,66 @@
+         });
+     }
+ 
++    public void storeVideoHeaders(String url, java.util.Map<String, String> headers) {
++        // Store headers for this video URL
++        videoHeadersMap.put(url, new java.util.HashMap<>(headers));
++        logStatus("Stored " + headers.size() + " headers for video");
++    }
++
+     public void onVideoDetected(String url) {
+-        // Capture values on UI thread
+-        final String userAgent = webView.getSettings().getUserAgentString();
+-        final String currentUrl = webView.getUrl();
+-        final String cookies = (currentUrl != null) ? android.webkit.CookieManager.getInstance().getCookie(currentUrl)
+-                : null;
++        // Directly launch player without checking size/network
++        // The network check (HEAD request) was likely consuming single-use tokens,
++        // causing ExoPlayer to get a 403 error.
++        runOnUiThread(() -> {
++            // Capture values on UI thread (MUST be done here as this method is called from
++            // background thread)
++            final String userAgent = webView.getSettings().getUserAgentString();
++            final String currentUrl = webView.getUrl();
+ 
+-        // Run network check on background thread
+-        new Thread(() -> {
+-            try {
+-                java.net.HttpURLConnection connection = (java.net.HttpURLConnection) new java.net.URL(url)
+-                        .openConnection();
+-                connection.setRequestMethod("HEAD");
++            // CRITICAL FIX: Fetch cookies for the VIDEO URL, not the page URL!
++            // Cloudflare cookies (cf_clearance) are domain-specific.
++            // The video CDN (cdnz.quest) needs its OWN cookie, not the one for the main
++            // site (laroza.now).
++            final String cookies = android.webkit.CookieManager.getInstance().getCookie(url);
+ 
+-                // Add cookies if available
+-                if (cookies != null) {
+-                    connection.setRequestProperty("Cookie", cookies);
+-                }
+-                connection.setRequestProperty("User-Agent", userAgent);
++            Log.d(TAG, "Cookies for video URL (" + url + "): " + cookies);
+ 
+-                connection.connect();
+-                long contentLength = connection.getContentLengthLong();
+-                connection.disconnect();
++            logStatus("VIDEO DETECTED: " + url);
+ 
+-                // Filter out videos smaller than 5MB (5 * 1024 * 1024 bytes)
+-                if (contentLength > 0 && contentLength < 5 * 1024 * 1024) {
+-                    runOnUiThread(() -> logStatus("IGNORED AD (Size: " + contentLength + " bytes): " + url));
+-                    return;
+-                }
++            // CRITICAL: Prevent duplicate launches
++            boolean isMasterPlaylist = url.contains("master.m3u8") || url.contains("playlist.m3u8");
++            boolean isNewVideo = !url.equals(lastDetectedVideoUrl) &&
++                    !lastDetectedVideoUrl.contains(url.substring(0, Math.min(50, url.length())));
++
++            if (!isMasterPlaylist && !isNewVideo) {
++                logStatus("Skipping duplicate/child playlist: " + url);
++                return;
++            }
+ 
+-                // If valid, launch player on UI thread
+-                runOnUiThread(() -> {
+-                    logStatus("VIDEO DETECTED (Size: " + (contentLength > 0 ? contentLength : "Unknown") + "): " + url);
++            lastDetectedVideoUrl = url;
+ 
+-                    // Launch PlayerActivity
+-                    android.content.Intent intent = new android.content.Intent(this, PlayerActivity.class);
+-                    intent.putExtra("VIDEO_URL", url);
+-                    intent.putExtra("COOKIES", cookies);
++            // Launch PlayerActivity
++            android.content.Intent intent = new android.content.Intent(this, PlayerActivity.class);
++            intent.putExtra("VIDEO_URL", url);
++            intent.putExtra("COOKIES", cookies);
++            intent.putExtra("REFERER", currentUrl);
++            intent.putExtra("USER_AGENT", userAgent);
++
++            // Pass captured headers if available
++            java.util.Map<String, String> capturedHeaders = videoHeadersMap.get(url);
++            if (capturedHeaders != null && !capturedHeaders.isEmpty()) {
++                // Convert map to bundle for intent
++                android.os.Bundle headersBundle = new android.os.Bundle();
++                for (java.util.Map.Entry<String, String> entry : capturedHeaders.entrySet()) {
++                    headersBundle.putString(entry.getKey(), entry.getValue());
++                }
++                intent.putExtra("CAPTURED_HEADERS", headersBundle);
++                logStatus("Passing " + capturedHeaders.size() + " captured headers to player");
++            }
+ 
+-                    startActivity(intent);
+-                    Toast.makeText(this, "Video Found!", Toast.LENGTH_SHORT).show();
+-                });
+-
+-            } catch (Exception e) {
+-                e.printStackTrace();
+-                runOnUiThread(() -> logStatus("Error checking video size: " + e.getMessage()));
+-            }
+-        }).start();
++            startActivity(intent);
++            Toast.makeText(this, "Video Found! Launching Player...", Toast.LENGTH_SHORT).show();
++        });
+     }
+ 
+     @Override
+Index: app/build.gradle.kts
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.BaseRevisionTextPatchEP
+<+>plugins {\n    alias(libs.plugins.android.application)\n}\n\nandroid {\n    namespace = \"com.webtest\"\n    compileSdk {\n        version = release(36)\n    }\n\n    defaultConfig {\n        applicationId = \"com.webtest\"\n        minSdk = 25\n        targetSdk = 36\n        versionCode = 1\n        versionName = \"1.0\"\n\n        testInstrumentationRunner = \"androidx.test.runner.AndroidJUnitRunner\"\n    }\n\n    buildTypes {\n        release {\n            isMinifyEnabled = false\n            proguardFiles(\n                getDefaultProguardFile(\"proguard-android-optimize.txt\"),\n                \"proguard-rules.pro\"\n            )\n        }\n    }\n    compileOptions {\n        sourceCompatibility = JavaVersion.VERSION_11\n        targetCompatibility = JavaVersion.VERSION_11\n    }\n}\n\ndependencies {\n    implementation(\"androidx.appcompat:appcompat:1.6.1\")\n    implementation(\"com.google.android.material:material:1.11.0\")\n    implementation(\"androidx.constraintlayout:constraintlayout:2.1.4\")\n    implementation(\"com.google.android.exoplayer:exoplayer:2.19.1\")\n    testImplementation(\"junit:junit:4.13.2\")\n    androidTestImplementation(libs.ext.junit)\n    androidTestImplementation(libs.espresso.core)\n}
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+--- a/app/build.gradle.kts	(revision e43063316e867d576524f30e17e3992d8d96e133)
++++ b/app/build.gradle.kts	(date 1764160840549)
+@@ -38,6 +38,9 @@
+     implementation("com.google.android.material:material:1.11.0")
+     implementation("androidx.constraintlayout:constraintlayout:2.1.4")
+     implementation("com.google.android.exoplayer:exoplayer:2.19.1")
++    implementation("com.google.android.exoplayer:extension-okhttp:2.19.1")
++    implementation("com.google.android.exoplayer:extension-cronet:2.19.1")
++    implementation("com.google.android.gms:play-services-cronet:18.0.1")
+     testImplementation("junit:junit:4.13.2")
+     androidTestImplementation(libs.ext.junit)
+     androidTestImplementation(libs.espresso.core)
+Index: app/src/main/java/com/webtest/SmartWebViewClient.java
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.BaseRevisionTextPatchEP
+<+>package com.webtest;\n\nimport android.graphics.Bitmap;\nimport android.net.Uri;\nimport android.webkit.CookieManager;\nimport android.webkit.WebResourceRequest;\nimport android.webkit.WebView;\nimport android.webkit.WebViewClient;\nimport java.util.regex.Pattern;\n\npublic class SmartWebViewClient extends WebViewClient {\n    private final MainActivity activity;\n    private final String originalDomain;\n    // Regex for video files: .m3u8, .mp4, .mkv, .webm\n    // Exclude segments: .ts, .m4s\n    private static final Pattern VIDEO_PATTERN = Pattern.compile(\".*\\\\.(m3u8|mp4|mkv|webm|mpd)(\\\\?.*)?$\",\n            Pattern.CASE_INSENSITIVE);\n    private static final Pattern SEGMENT_PATTERN = Pattern.compile(\".*\\\\.(ts|m4s)(\\\\?.*)?$\", Pattern.CASE_INSENSITIVE);\n\n    public SmartWebViewClient(MainActivity activity, String originalDomain) {\n        this.activity = activity;\n        this.originalDomain = originalDomain;\n    }\n\n    @Override\n    public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {\n        String url = request.getUrl().toString();\n        String host = request.getUrl().getHost();\n\n        if (host != null && !host.contains(originalDomain)) {\n            activity.showRedirectionDialog(url);\n            return true; // Block loading until user approves\n        }\n        return false;\n    }\n\n    @Override\n    public void onPageStarted(WebView view, String url, Bitmap favicon) {\n        super.onPageStarted(view, url, favicon);\n        activity.logStatus(\"Loading: \" + url);\n    }\n\n    @Override\n    public void onPageFinished(WebView view, String url) {\n        super.onPageFinished(view, url);\n        activity.logStatus(\"Page Finished: \" + url);\n\n        // Inject JS to check for Cloudflare DOM elements\n        // Cookie check is done in Java (CookieManager) to support HttpOnly cookies\n        String js = \"javascript:(function() {\" +\n                \"   try {\" +\n                \"       var cfForm = document.getElementById('challenge-form');\" +\n                \"       var cfSpinner = document.getElementById('cf-spinner');\" +\n                \"       var isDetected = (cfForm != null || cfSpinner != null);\" +\n                \"       window.Android.onCloudflareDetected(isDetected);\" +\n                \"       if (!isDetected) {\" +\n                \"           window.Android.onHtmlExtracted(document.documentElement.outerHTML, '');\" +\n                \"       }\" +\n                \"   } catch (e) {\" +\n                \"       console.error('JS Error:', e);\" +\n                \"   }\" +\n                \"})()\";\n        view.evaluateJavascript(js, null);\n    }\n\n    @Override\n    public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {\n        super.onReceivedError(view, errorCode, description, failingUrl);\n        activity.logStatus(\"Error: \" + description + \" (\" + errorCode + \")\");\n    }\n\n    @Override\n    public void onReceivedHttpError(WebView view, WebResourceRequest request,\n            android.webkit.WebResourceResponse errorResponse) {\n        super.onReceivedHttpError(view, request, errorResponse);\n        activity.logStatus(\"HTTP Error: \" + errorResponse.getStatusCode());\n    }\n\n    @Override\n    public void onLoadResource(WebView view, String url) {\n        super.onLoadResource(view, url);\n        if (VIDEO_PATTERN.matcher(url).matches() && !SEGMENT_PATTERN.matcher(url).matches()) {\n            activity.onVideoDetected(url);\n        }\n    }\n}\n
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/app/src/main/java/com/webtest/SmartWebViewClient.java b/app/src/main/java/com/webtest/SmartWebViewClient.java
+--- a/app/src/main/java/com/webtest/SmartWebViewClient.java	(revision e43063316e867d576524f30e17e3992d8d96e133)
++++ b/app/src/main/java/com/webtest/SmartWebViewClient.java	(date 1764167723509)
+@@ -6,6 +6,13 @@
+ import android.webkit.WebResourceRequest;
+ import android.webkit.WebView;
+ import android.webkit.WebViewClient;
++import android.webkit.WebResourceResponse;
++import java.io.ByteArrayInputStream;
++import java.io.InputStream;
++import java.net.HttpURLConnection;
++import java.net.URL;
++import java.nio.charset.StandardCharsets;
++import java.util.Scanner;
+ import java.util.regex.Pattern;
+ 
+ public class SmartWebViewClient extends WebViewClient {
+@@ -17,21 +24,12 @@
+             Pattern.CASE_INSENSITIVE);
+     private static final Pattern SEGMENT_PATTERN = Pattern.compile(".*\\.(ts|m4s)(\\?.*)?$", Pattern.CASE_INSENSITIVE);
+ 
+-    public SmartWebViewClient(MainActivity activity, String originalDomain) {
++    private final String userAgent;
++
++    public SmartWebViewClient(MainActivity activity, String originalDomain, String userAgent) {
+         this.activity = activity;
+         this.originalDomain = originalDomain;
+-    }
+-
+-    @Override
+-    public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+-        String url = request.getUrl().toString();
+-        String host = request.getUrl().getHost();
+-
+-        if (host != null && !host.contains(originalDomain)) {
+-            activity.showRedirectionDialog(url);
+-            return true; // Block loading until user approves
+-        }
+-        return false;
++        this.userAgent = userAgent;
+     }
+ 
+     @Override
+@@ -40,27 +38,141 @@
+         activity.logStatus("Loading: " + url);
+     }
+ 
++    @Override
++    public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
++        // TEMPORARILY DISABLED ALL INTERCEPTION TO DEBUG BUTTON CLICKS
++
++        /*
++         * // SIMPLIFIED STRATEGY: Let WebView handle everything natively for Cloudflare
++         * // This ensures cookies are properly set by the native fetch mechanism
++         * // We only block problematic resources that cause errors
++         * 
++         * String url = request.getUrl().toString();
++         * 
++         * // Log all requests for debugging
++         * if (url.contains("z.laroza.now") || url.contains("r.laroza.now")) {
++         * activity.logStatus("Loading: " + url);
++         * }
++         * 
++         * // CAPTURE HEADERS FOR VIDEO URLs
++         * // Check if this is a video/playlist request
++         * if (url.contains(".m3u8") || url.contains(".mpd") || url.contains(".mp4") ||
++         * url.contains("/hls/") || url.contains("/dash/")) {
++         * 
++         * // Capture the actual headers from this request
++         * java.util.Map<String, String> headers = request.getRequestHeaders();
++         * if (headers != null && !headers.isEmpty()) {
++         * // Store headers for this video URL
++         * activity.storeVideoHeaders(url, headers);
++         * activity.logStatus("Captured headers for video: " + url);
++         * }
++         * 
++         * // CRITICAL: Block the request in WebView!
++         * // The video URL likely contains a single-use token (t=...).
++         * // If WebView fetches it, the token is consumed and ExoPlayer gets a 403.
++         * // By returning an empty response here, we cancel the WebView request
++         * // and preserve the token for ExoPlayer.
++         * activity.onVideoDetected(url);
++         * return new WebResourceResponse("text/plain", "utf-8", new
++         * ByteArrayInputStream("".getBytes()));
++         * }
++         * 
++         * // Block beacon.min.js to prevent CORS errors
++         * if (url.contains("beacon.min.js")) {
++         * activity.logStatus("Blocking beacon.min.js");
++         * return new WebResourceResponse("text/javascript", "UTF-8", null);
++         * }
++         * 
++         * // FIX MIME TYPE ISSUES: The server is returning .js and .css files with
++         * wrong
++         * // MIME types
++         * // This causes "Refused to execute script" errors which break the page
++         * // functionality
++         * if (url.endsWith(".js") || url.contains(".js?")) {
++         * try {
++         * // Fetch the resource ourselves
++         * java.net.URL urlObj = new java.net.URL(url);
++         * java.net.HttpURLConnection connection = (java.net.HttpURLConnection)
++         * urlObj.openConnection();
++         * 
++         * // Copy headers from the original request
++         * for (java.util.Map.Entry<String, String> header :
++         * request.getRequestHeaders().entrySet()) {
++         * connection.setRequestProperty(header.getKey(), header.getValue());
++         * }
++         * 
++         * connection.connect();
++         * 
++         * // Return with correct MIME type
++         * return new WebResourceResponse(
++         * "application/javascript", // Correct MIME type
++         * "UTF-8",
++         * connection.getInputStream());
++         * } catch (Exception e) {
++         * activity.logStatus("Error fixing JS MIME type: " + e.getMessage());
++         * }
++         * }
++         * 
++         * if (url.endsWith(".css") || url.contains(".css?")) {
++         * try {
++         * // Fetch the resource ourselves
++         * java.net.URL urlObj = new java.net.URL(url);
++         * java.net.HttpURLConnection connection = (java.net.HttpURLConnection)
++         * urlObj.openConnection();
++         * 
++         * // Copy headers from the original request
++         * for (java.util.Map.Entry<String, String> header :
++         * request.getRequestHeaders().entrySet()) {
++         * connection.setRequestProperty(header.getKey(), header.getValue());
++         * }
++         * 
++         * connection.connect();
++         * 
++         * // Return with correct MIME type
++         * return new WebResourceResponse(
++         * "text/css", // Correct MIME type
++         * "UTF-8",
++         * connection.getInputStream());
++         * } catch (Exception e) {
++         * activity.logStatus("Error fixing CSS MIME type: " + e.getMessage());
++         * }
++         * }
++         */
++
++        // Let WebView handle everything else natively
++        // This allows Cloudflare cookies to be set properly
++        return super.shouldInterceptRequest(view, request);
++    }
++
+     @Override
+     public void onPageFinished(WebView view, String url) {
+         super.onPageFinished(view, url);
+         activity.logStatus("Page Finished: " + url);
+ 
+-        // Inject JS to check for Cloudflare DOM elements
+-        // Cookie check is done in Java (CookieManager) to support HttpOnly cookies
+-        String js = "javascript:(function() {" +
+-                "   try {" +
+-                "       var cfForm = document.getElementById('challenge-form');" +
+-                "       var cfSpinner = document.getElementById('cf-spinner');" +
+-                "       var isDetected = (cfForm != null || cfSpinner != null);" +
+-                "       window.Android.onCloudflareDetected(isDetected);" +
+-                "       if (!isDetected) {" +
+-                "           window.Android.onHtmlExtracted(document.documentElement.outerHTML, '');" +
+-                "       }" +
+-                "   } catch (e) {" +
+-                "       console.error('JS Error:', e);" +
+-                "   }" +
+-                "})()";
+-        view.evaluateJavascript(js, null);
++        // Wait 2 seconds for Cloudflare's JavaScript to execute and set cookies
++        view.postDelayed(() -> {
++            // Inject JS to check for Cloudflare DOM elements
++            // Cookie check is done in Java (CookieManager) to support HttpOnly cookies
++            String js = "javascript:(function() {" +
++                    "   try {" +
++                    "       var cfForm = document.getElementById('challenge-form');" +
++                    "       var cfSpinner = document.getElementById('cf-spinner');" +
++                    "       var cfError = document.getElementById('challenge-error-text');" +
++                    "       var htmlContent = document.documentElement ? document.documentElement.innerHTML : '';" +
++                    "       var hasErrorText = htmlContent.indexOf('Enable JavaScript and cookies to continue') !== -1;"
++                    +
++                    "       var isDetected = (cfForm != null || cfSpinner != null || cfError != null || hasErrorText);"
++                    +
++                    "       window.Android.onCloudflareDetected(isDetected);" +
++                    "       if (!isDetected && document.documentElement) {" +
++                    "           window.Android.onHtmlExtracted(document.documentElement.outerHTML, '');" +
++                    "       }" +
++                    "   } catch (e) {" +
++                    "       console.error('JS Error:', e);" +
++                    "   }" +
++                    "})()";
++            view.evaluateJavascript(js, null);
++        }, 2000); // Wait 2 seconds for Cloudflare challenge to complete
+     }
+ 
+     @Override
+@@ -79,8 +191,6 @@
+     @Override
+     public void onLoadResource(WebView view, String url) {
+         super.onLoadResource(view, url);
+-        if (VIDEO_PATTERN.matcher(url).matches() && !SEGMENT_PATTERN.matcher(url).matches()) {
+-            activity.onVideoDetected(url);
+-        }
++        // Removed redundant detection to avoid double-firing
+     }
+ }
+Index: .idea/shelf/video_detection_and_exoplayer/shelved.patch
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/.idea/shelf/video_detection_and_exoplayer/shelved.patch b/.idea/shelf/video_detection_and_exoplayer/shelved.patch
+new file mode 100644
+--- /dev/null	(date 1764155165926)
++++ b/.idea/shelf/video_detection_and_exoplayer/shelved.patch	(date 1764155165926)
+@@ -0,0 +1,509 @@
++Index: app/src/main/java/com/webtest/MainActivity.java
++IDEA additional info:
++Subsystem: com.intellij.openapi.diff.impl.patch.BaseRevisionTextPatchEP
++<+>package com.webtest;\n\nimport android.annotation.SuppressLint;\nimport android.app.AlertDialog;\nimport android.net.Uri;\nimport android.os.Bundle;\nimport android.util.Log;\nimport android.view.View;\nimport android.webkit.CookieManager;\nimport android.webkit.WebSettings;\nimport android.webkit.WebView;\nimport android.widget.ProgressBar;\nimport android.widget.TextView;\nimport android.widget.Toast;\nimport androidx.appcompat.app.AppCompatActivity;\n\npublic class MainActivity extends AppCompatActivity {\n\n    private WebView webView;\n    private TextView statusLog;\n    private ProgressBar progressBar;\n    private static final String TAG = \"WebTest\";\n    // private static final String TARGET_URL = \"https://cima4u.info\"; // Example\n    // Cloudflare site\n    private static final String TARGET_URL = \"https://www.laroza.now/search.php?keywords=%D8%A7%D9%8A%D9%84%D9%88%D9%84&video-id=\"; // Example\n//    private static final String TARGET_URL = \"https://www.faselhds.biz/movies\"; // Example\n    // Cloudflare\n    // site\n\n    @SuppressLint(\"SetJavaScriptEnabled\")\n    @Override\n    protected void onCreate(Bundle savedInstanceState) {\n        super.onCreate(savedInstanceState);\n        setContentView(R.layout.activity_main);\n\n        webView = findViewById(R.id.webView);\n        statusLog = findViewById(R.id.statusLog);\n        progressBar = findViewById(R.id.progressBar);\n\n        setupWebView();\n\n        logStatus(\"Starting... Loading \" + TARGET_URL);\n        webView.loadUrl(TARGET_URL);\n    }\n\n    @SuppressLint(\"SetJavaScriptEnabled\")\n    private void setupWebView() {\n        WebSettings settings = webView.getSettings();\n        settings.setJavaScriptEnabled(true);\n        settings.setDomStorageEnabled(true);\n        settings.setDatabaseEnabled(true);\n        settings.setUseWideViewPort(true);\n        settings.setLoadWithOverviewMode(true);\n\n        // Hardware acceleration for Android TV\n        // Switched to SOFTWARE to fix 'No available adapters' and Vulkan errors on some\n        // devices/emulators\n        webView.setLayerType(View.LAYER_TYPE_SOFTWARE, null);\n\n        // Use a modern Android User Agent to avoid platform mismatch triggers\n        settings.setUserAgentString(\n                \"Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36\");\n\n        // Enable Mixed Content (HTTP/HTTPS)\n        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);\n        settings.setJavaScriptCanOpenWindowsAutomatically(true);\n\n        // Cookie Manager\n        CookieManager.getInstance().setAcceptCookie(true);\n        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);\n\n        webView.addJavascriptInterface(new WebAppInterface(this), \"Android\");\n        webView.setWebViewClient(new SmartWebViewClient(this, Uri.parse(TARGET_URL).getHost()));\n    }\n\n    public void logStatus(String message) {\n        runOnUiThread(() -> {\n            statusLog.setText(message + \"\\n\" + statusLog.getText());\n            Log.d(TAG, message);\n        });\n    }\n\n    public void showRedirectionDialog(String url) {\n        runOnUiThread(() -> {\n            new AlertDialog.Builder(this)\n                    .setTitle(\"External Link\")\n                    .setMessage(\"Do you want to visit: \" + url)\n                    .setPositiveButton(\"Yes\", (dialog, which) -> webView.loadUrl(url))\n                    .setNegativeButton(\"No\", null)\n                    .show();\n        });\n    }\n\n    public void onCloudflareDetected(boolean isDetected) {\n        runOnUiThread(() -> {\n            if (isDetected) {\n                logStatus(\"Cloudflare Check Detected... Waiting...\");\n            } else {\n                logStatus(\"Cloudflare Check Passed!\");\n            }\n        });\n    }\n\n    public void onHtmlExtracted(String html, String jsCookies) {\n        runOnUiThread(() -> {\n            String url = webView.getUrl();\n            if (url == null) {\n                logStatus(\"WARNING: WebView URL is null, cannot extract cookies.\");\n                return;\n            }\n            String cookies = android.webkit.CookieManager.getInstance().getCookie(url);\n            logStatus(\"HTML Extracted (\" + html.length() + \" chars)\");\n            logStatus(\"Cookies: \" + cookies);\n\n            if (cookies != null && cookies.contains(\"cf_clearance\")) {\n                logStatus(\"SUCCESS: cf_clearance found!\");\n            } else {\n                logStatus(\"WARNING: cf_clearance NOT found yet.\");\n            }\n        });\n    }\n\n    public void onVideoDetected(String url) {\n        // Capture values on UI thread\n        final String userAgent = webView.getSettings().getUserAgentString();\n        final String currentUrl = webView.getUrl();\n        final String cookies = (currentUrl != null) ? android.webkit.CookieManager.getInstance().getCookie(currentUrl)\n                : null;\n\n        // Run network check on background thread\n        new Thread(() -> {\n            try {\n                java.net.HttpURLConnection connection = (java.net.HttpURLConnection) new java.net.URL(url)\n                        .openConnection();\n                connection.setRequestMethod(\"HEAD\");\n\n                // Add cookies if available\n                if (cookies != null) {\n                    connection.setRequestProperty(\"Cookie\", cookies);\n                }\n                connection.setRequestProperty(\"User-Agent\", userAgent);\n\n                connection.connect();\n                long contentLength = connection.getContentLengthLong();\n                connection.disconnect();\n\n                // Filter out videos smaller than 5MB (5 * 1024 * 1024 bytes)\n                if (contentLength > 0 && contentLength < 5 * 1024 * 1024) {\n                    runOnUiThread(() -> logStatus(\"IGNORED AD (Size: \" + contentLength + \" bytes): \" + url));\n                    return;\n                }\n\n                // If valid, launch player on UI thread\n                runOnUiThread(() -> {\n                    logStatus(\"VIDEO DETECTED (Size: \" + (contentLength > 0 ? contentLength : \"Unknown\") + \"): \" + url);\n\n                    // Launch PlayerActivity\n                    android.content.Intent intent = new android.content.Intent(this, PlayerActivity.class);\n                    intent.putExtra(\"VIDEO_URL\", url);\n                    intent.putExtra(\"COOKIES\", cookies);\n\n                    startActivity(intent);\n                    Toast.makeText(this, \"Video Found!\", Toast.LENGTH_SHORT).show();\n                });\n\n            } catch (Exception e) {\n                e.printStackTrace();\n                runOnUiThread(() -> logStatus(\"Error checking video size: \" + e.getMessage()));\n            }\n        }).start();\n    }\n\n    @Override\n    public void onBackPressed() {\n        if (webView.canGoBack()) {\n            webView.goBack();\n        } else {\n            super.onBackPressed();\n        }\n    }\n}
++Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
++<+>UTF-8
++===================================================================
++diff --git a/app/src/main/java/com/webtest/MainActivity.java b/app/src/main/java/com/webtest/MainActivity.java
++--- a/app/src/main/java/com/webtest/MainActivity.java	(revision e43063316e867d576524f30e17e3992d8d96e133)
+++++ b/app/src/main/java/com/webtest/MainActivity.java	(date 1764154421482)
++@@ -22,8 +22,9 @@
++     private static final String TAG = "WebTest";
++     // private static final String TARGET_URL = "https://cima4u.info"; // Example
++     // Cloudflare site
++-    private static final String TARGET_URL = "https://www.laroza.now/search.php?keywords=%D8%A7%D9%8A%D9%84%D9%88%D9%84&video-id="; // Example
++-//    private static final String TARGET_URL = "https://www.faselhds.biz/movies"; // Example
+++    private static final String TARGET_URL = "https://z.laroza.now/search.php?keywords=%D8%A7%D9%8A%D9%84%D9%88%D9%84"; // Example
+++    // private static final String TARGET_URL = "https://www.faselhds.biz/movies";
+++    // // Example
++     // Cloudflare
++     // site
++ 
++@@ -40,6 +41,12 @@
++         setupWebView();
++ 
++         logStatus("Starting... Loading " + TARGET_URL);
+++
+++        // Clear Cookies and Storage to ensure fresh session for Bingbot
+++        CookieManager.getInstance().removeAllCookies(null);
+++        CookieManager.getInstance().flush();
+++        android.webkit.WebStorage.getInstance().deleteAllData();
+++
++         webView.loadUrl(TARGET_URL);
++     }
++ 
++@@ -57,9 +64,9 @@
++         // devices/emulators
++         webView.setLayerType(View.LAYER_TYPE_SOFTWARE, null);
++ 
++-        // Use a modern Android User Agent to avoid platform mismatch triggers
+++        // Use Googlebot User Agent (Most likely to be whitelisted)
++         settings.setUserAgentString(
++-                "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36");
+++                "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)");
++ 
++         // Enable Mixed Content (HTTP/HTTPS)
++         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
++@@ -70,7 +77,8 @@
++         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
++ 
++         webView.addJavascriptInterface(new WebAppInterface(this), "Android");
++-        webView.setWebViewClient(new SmartWebViewClient(this, Uri.parse(TARGET_URL).getHost()));
+++        // Set Custom WebViewClient
+++        webView.setWebViewClient(new SmartWebViewClient(this, "laroza.now", settings.getUserAgentString()));
++     }
++ 
++     public void logStatus(String message) {
++@@ -91,10 +99,12 @@
++         });
++     }
++ 
++-    public void onCloudflareDetected(boolean isDetected) {
+++    public void onCloudflareDetected(boolean detected) {
++         runOnUiThread(() -> {
++-            if (isDetected) {
++-                logStatus("Cloudflare Check Detected... Waiting...");
+++            if (detected) {
+++                logStatus("Cloudflare Challenge Detected!");
+++                Toast.makeText(this, "Please update 'Android System WebView' from Play Store", Toast.LENGTH_LONG)
+++                        .show();
++             } else {
++                 logStatus("Cloudflare Check Passed!");
++             }
++@@ -130,8 +140,37 @@
++         // Run network check on background thread
++         new Thread(() -> {
++             try {
++-                java.net.HttpURLConnection connection = (java.net.HttpURLConnection) new java.net.URL(url)
++-                        .openConnection();
+++                java.net.URL videoUrlObj = new java.net.URL(url);
+++                java.net.HttpURLConnection connection = (java.net.HttpURLConnection) videoUrlObj.openConnection();
+++
+++                // Bypass SSL for HTTPS connections
+++                if (connection instanceof javax.net.ssl.HttpsURLConnection) {
+++                    try {
+++                        javax.net.ssl.TrustManager[] trustAllCerts = new javax.net.ssl.TrustManager[] {
+++                                new javax.net.ssl.X509TrustManager() {
+++                                    public java.security.cert.X509Certificate[] getAcceptedIssuers() {
+++                                        return null;
+++                                    }
+++
+++                                    public void checkClientTrusted(java.security.cert.X509Certificate[] certs,
+++                                            String authType) {
+++                                    }
+++
+++                                    public void checkServerTrusted(java.security.cert.X509Certificate[] certs,
+++                                            String authType) {
+++                                    }
+++                                }
+++                        };
+++                        javax.net.ssl.SSLContext sc = javax.net.ssl.SSLContext.getInstance("SSL");
+++                        sc.init(null, trustAllCerts, new java.security.SecureRandom());
+++                        ((javax.net.ssl.HttpsURLConnection) connection).setSSLSocketFactory(sc.getSocketFactory());
+++                        ((javax.net.ssl.HttpsURLConnection) connection)
+++                                .setHostnameVerifier((hostname, session) -> true);
+++                    } catch (Exception e) {
+++                        Log.e(TAG, "SSL Bypass failed", e);
+++                    }
+++                }
+++
++                 connection.setRequestMethod("HEAD");
++ 
++                 // Add cookies if available
++@@ -145,7 +184,9 @@
++                 connection.disconnect();
++ 
++                 // Filter out videos smaller than 5MB (5 * 1024 * 1024 bytes)
++-                if (contentLength > 0 && contentLength < 5 * 1024 * 1024) {
+++                // BUT allow playlists (.m3u8, .mpd) which are naturally small
+++                boolean isPlaylist = url.toLowerCase().contains(".m3u8") || url.toLowerCase().contains(".mpd");
+++                if (!isPlaylist && contentLength > 0 && contentLength < 5 * 1024 * 1024) {
++                     runOnUiThread(() -> logStatus("IGNORED AD (Size: " + contentLength + " bytes): " + url));
++                     return;
++                 }
++@@ -158,6 +199,8 @@
++                     android.content.Intent intent = new android.content.Intent(this, PlayerActivity.class);
++                     intent.putExtra("VIDEO_URL", url);
++                     intent.putExtra("COOKIES", cookies);
+++                    intent.putExtra("REFERER", currentUrl);
+++                    intent.putExtra("USER_AGENT", userAgent);
++ 
++                     startActivity(intent);
++                     Toast.makeText(this, "Video Found!", Toast.LENGTH_SHORT).show();
++Index: app/build.gradle.kts
++IDEA additional info:
++Subsystem: com.intellij.openapi.diff.impl.patch.BaseRevisionTextPatchEP
++<+>plugins {\n    alias(libs.plugins.android.application)\n}\n\nandroid {\n    namespace = \"com.webtest\"\n    compileSdk {\n        version = release(36)\n    }\n\n    defaultConfig {\n        applicationId = \"com.webtest\"\n        minSdk = 25\n        targetSdk = 36\n        versionCode = 1\n        versionName = \"1.0\"\n\n        testInstrumentationRunner = \"androidx.test.runner.AndroidJUnitRunner\"\n    }\n\n    buildTypes {\n        release {\n            isMinifyEnabled = false\n            proguardFiles(\n                getDefaultProguardFile(\"proguard-android-optimize.txt\"),\n                \"proguard-rules.pro\"\n            )\n        }\n    }\n    compileOptions {\n        sourceCompatibility = JavaVersion.VERSION_11\n        targetCompatibility = JavaVersion.VERSION_11\n    }\n}\n\ndependencies {\n    implementation(\"androidx.appcompat:appcompat:1.6.1\")\n    implementation(\"com.google.android.material:material:1.11.0\")\n    implementation(\"androidx.constraintlayout:constraintlayout:2.1.4\")\n    implementation(\"com.google.android.exoplayer:exoplayer:2.19.1\")\n    testImplementation(\"junit:junit:4.13.2\")\n    androidTestImplementation(libs.ext.junit)\n    androidTestImplementation(libs.espresso.core)\n}
++Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
++<+>UTF-8
++===================================================================
++diff --git a/app/build.gradle.kts b/app/build.gradle.kts
++--- a/app/build.gradle.kts	(revision e43063316e867d576524f30e17e3992d8d96e133)
+++++ b/app/build.gradle.kts	(date 1764093965672)
++@@ -38,6 +38,7 @@
++     implementation("com.google.android.material:material:1.11.0")
++     implementation("androidx.constraintlayout:constraintlayout:2.1.4")
++     implementation("com.google.android.exoplayer:exoplayer:2.19.1")
+++    implementation("com.google.android.exoplayer:extension-okhttp:2.19.1")
++     testImplementation("junit:junit:4.13.2")
++     androidTestImplementation(libs.ext.junit)
++     androidTestImplementation(libs.espresso.core)
++Index: app/src/main/java/com/webtest/SmartWebViewClient.java
++IDEA additional info:
++Subsystem: com.intellij.openapi.diff.impl.patch.BaseRevisionTextPatchEP
++<+>package com.webtest;\n\nimport android.graphics.Bitmap;\nimport android.net.Uri;\nimport android.webkit.CookieManager;\nimport android.webkit.WebResourceRequest;\nimport android.webkit.WebView;\nimport android.webkit.WebViewClient;\nimport java.util.regex.Pattern;\n\npublic class SmartWebViewClient extends WebViewClient {\n    private final MainActivity activity;\n    private final String originalDomain;\n    // Regex for video files: .m3u8, .mp4, .mkv, .webm\n    // Exclude segments: .ts, .m4s\n    private static final Pattern VIDEO_PATTERN = Pattern.compile(\".*\\\\.(m3u8|mp4|mkv|webm|mpd)(\\\\?.*)?$\",\n            Pattern.CASE_INSENSITIVE);\n    private static final Pattern SEGMENT_PATTERN = Pattern.compile(\".*\\\\.(ts|m4s)(\\\\?.*)?$\", Pattern.CASE_INSENSITIVE);\n\n    public SmartWebViewClient(MainActivity activity, String originalDomain) {\n        this.activity = activity;\n        this.originalDomain = originalDomain;\n    }\n\n    @Override\n    public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {\n        String url = request.getUrl().toString();\n        String host = request.getUrl().getHost();\n\n        if (host != null && !host.contains(originalDomain)) {\n            activity.showRedirectionDialog(url);\n            return true; // Block loading until user approves\n        }\n        return false;\n    }\n\n    @Override\n    public void onPageStarted(WebView view, String url, Bitmap favicon) {\n        super.onPageStarted(view, url, favicon);\n        activity.logStatus(\"Loading: \" + url);\n    }\n\n    @Override\n    public void onPageFinished(WebView view, String url) {\n        super.onPageFinished(view, url);\n        activity.logStatus(\"Page Finished: \" + url);\n\n        // Inject JS to check for Cloudflare DOM elements\n        // Cookie check is done in Java (CookieManager) to support HttpOnly cookies\n        String js = \"javascript:(function() {\" +\n                \"   try {\" +\n                \"       var cfForm = document.getElementById('challenge-form');\" +\n                \"       var cfSpinner = document.getElementById('cf-spinner');\" +\n                \"       var isDetected = (cfForm != null || cfSpinner != null);\" +\n                \"       window.Android.onCloudflareDetected(isDetected);\" +\n                \"       if (!isDetected) {\" +\n                \"           window.Android.onHtmlExtracted(document.documentElement.outerHTML, '');\" +\n                \"       }\" +\n                \"   } catch (e) {\" +\n                \"       console.error('JS Error:', e);\" +\n                \"   }\" +\n                \"})()\";\n        view.evaluateJavascript(js, null);\n    }\n\n    @Override\n    public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {\n        super.onReceivedError(view, errorCode, description, failingUrl);\n        activity.logStatus(\"Error: \" + description + \" (\" + errorCode + \")\");\n    }\n\n    @Override\n    public void onReceivedHttpError(WebView view, WebResourceRequest request,\n            android.webkit.WebResourceResponse errorResponse) {\n        super.onReceivedHttpError(view, request, errorResponse);\n        activity.logStatus(\"HTTP Error: \" + errorResponse.getStatusCode());\n    }\n\n    @Override\n    public void onLoadResource(WebView view, String url) {\n        super.onLoadResource(view, url);\n        if (VIDEO_PATTERN.matcher(url).matches() && !SEGMENT_PATTERN.matcher(url).matches()) {\n            activity.onVideoDetected(url);\n        }\n    }\n}\n
++Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
++<+>UTF-8
++===================================================================
++diff --git a/app/src/main/java/com/webtest/SmartWebViewClient.java b/app/src/main/java/com/webtest/SmartWebViewClient.java
++--- a/app/src/main/java/com/webtest/SmartWebViewClient.java	(revision e43063316e867d576524f30e17e3992d8d96e133)
+++++ b/app/src/main/java/com/webtest/SmartWebViewClient.java	(date 1764154653037)
++@@ -6,6 +6,13 @@
++ import android.webkit.WebResourceRequest;
++ import android.webkit.WebView;
++ import android.webkit.WebViewClient;
+++import android.webkit.WebResourceResponse;
+++import java.io.ByteArrayInputStream;
+++import java.io.InputStream;
+++import java.net.HttpURLConnection;
+++import java.net.URL;
+++import java.nio.charset.StandardCharsets;
+++import java.util.Scanner;
++ import java.util.regex.Pattern;
++ 
++ public class SmartWebViewClient extends WebViewClient {
++@@ -17,9 +24,12 @@
++             Pattern.CASE_INSENSITIVE);
++     private static final Pattern SEGMENT_PATTERN = Pattern.compile(".*\\.(ts|m4s)(\\?.*)?$", Pattern.CASE_INSENSITIVE);
++ 
++-    public SmartWebViewClient(MainActivity activity, String originalDomain) {
+++    private final String userAgent;
+++
+++    public SmartWebViewClient(MainActivity activity, String originalDomain, String userAgent) {
++         this.activity = activity;
++         this.originalDomain = originalDomain;
+++        this.userAgent = userAgent;
++     }
++ 
++     @Override
++@@ -40,6 +50,148 @@
++         activity.logStatus("Loading: " + url);
++     }
++ 
+++    @Override
+++    public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+++        String url = request.getUrl().toString();
+++        String method = request.getMethod();
+++
+++        // Block beacon.min.js to prevent SecurityError
+++        if (url.contains("beacon.min.js")) {
+++            return new WebResourceResponse("text/plain", "UTF-8", null);
+++        }
+++
+++        // Only intercept GET requests to the target site for Polyfill Injection
+++        if (!"GET".equalsIgnoreCase(method) || !url.contains("laroza.now") || !request.isForMainFrame()) {
+++            return super.shouldInterceptRequest(view, request);
+++        }
+++
+++        try {
+++            activity.logStatus("Intercepting: " + url);
+++            URL urlObj = new URL(url);
+++            HttpURLConnection conn = (HttpURLConnection) urlObj.openConnection();
+++            conn.setRequestMethod("GET");
+++            conn.setInstanceFollowRedirects(true);
+++
+++            // Copy User-Agent and Cookies
+++            conn.setRequestProperty("User-Agent", userAgent);
+++            String cookies = CookieManager.getInstance().getCookie(url);
+++            if (cookies != null) {
+++                conn.setRequestProperty("Cookie", cookies);
+++            }
+++
+++            // Forward important headers
+++            java.util.Map<String, String> headers = request.getRequestHeaders();
+++            if (headers != null) {
+++                for (java.util.Map.Entry<String, String> entry : headers.entrySet()) {
+++                    // Skip headers we already set or shouldn't forward blindly
+++                    String key = entry.getKey();
+++                    if (!key.equalsIgnoreCase("User-Agent")
+++                            && !key.equalsIgnoreCase("Cookie")
+++                            && !key.equalsIgnoreCase("Host")
+++                            && !key.equalsIgnoreCase("Content-Length") // GET request
+++                            && !key.equalsIgnoreCase("Accept-Encoding") // Let HttpURLConnection handle decoding
+++                            && !key.equalsIgnoreCase("X-Requested-With")) { // Avoid WebView detection
+++                        conn.setRequestProperty(key, entry.getValue());
+++                    }
+++                }
+++            }
+++
+++            // SSL Bypass
+++            if (conn instanceof javax.net.ssl.HttpsURLConnection) {
+++                javax.net.ssl.TrustManager[] trustAllCerts = new javax.net.ssl.TrustManager[] {
+++                        new javax.net.ssl.X509TrustManager() {
+++                            public java.security.cert.X509Certificate[] getAcceptedIssuers() {
+++                                return null;
+++                            }
+++
+++                            public void checkClientTrusted(java.security.cert.X509Certificate[] certs,
+++                                    String authType) {
+++                            }
+++
+++                            public void checkServerTrusted(java.security.cert.X509Certificate[] certs,
+++                                    String authType) {
+++                            }
+++                        }
+++                };
+++                javax.net.ssl.SSLContext sc = javax.net.ssl.SSLContext.getInstance("SSL");
+++                sc.init(null, trustAllCerts, new java.security.SecureRandom());
+++                ((javax.net.ssl.HttpsURLConnection) conn).setSSLSocketFactory(sc.getSocketFactory());
+++                ((javax.net.ssl.HttpsURLConnection) conn).setHostnameVerifier((hostname, session) -> true);
+++            }
+++
+++            // Sync Cookies (Critical for Cloudflare loop)
+++            java.util.Map<String, java.util.List<String>> responseHeaders = conn.getHeaderFields();
+++            if (responseHeaders != null) {
+++                for (java.util.Map.Entry<String, java.util.List<String>> entry : responseHeaders.entrySet()) {
+++                    if (entry.getKey() != null && "Set-Cookie".equalsIgnoreCase(entry.getKey())) {
+++                        for (String cookie : entry.getValue()) {
+++                            CookieManager.getInstance().setCookie(url, cookie);
+++                        }
+++                    }
+++                }
+++                CookieManager.getInstance().flush();
+++            }
+++
+++            // Read Response
+++            int responseCode = conn.getResponseCode();
+++            String responseMessage = conn.getResponseMessage();
+++            InputStream is;
+++            if (responseCode >= 400) {
+++                is = conn.getErrorStream();
+++            } else {
+++                is = conn.getInputStream();
+++            }
+++
+++            Scanner s = new Scanner(is).useDelimiter("\\A");
+++            String html = s.hasNext() ? s.next() : "";
+++            is.close();
+++
+++            // Inject Polyfill at the beginning of <head>
+++            String polyfillScript = "<script>" +
+++                    "(function() { " +
+++                    "   if (typeof BigInt === 'undefined') { " +
+++                    "       window.BigInt = function(n) { " +
+++                    "           if (typeof n === 'string' && n.slice(-1) === 'n') return n.slice(0, -1); " +
+++                    "           return n; " +
+++                    "       }; " +
+++                    "       window.BigInt.asIntN = function(bits, bigint) { return bigint; }; " +
+++                    "       window.BigInt.asUintN = function(bits, bigint) { return bigint; }; " +
+++                    "   } " +
+++                    "   if (!navigator.sendBeacon) { " +
+++                    "       navigator.sendBeacon = function(url, data) { return true; }; " +
+++                    "   } " +
+++                    "})();" +
+++                    "</script>";
+++
+++            // This regex looks for <head> (case insensitive) and inserts the script right
+++            // after it
+++            String modifiedHtml = html.replaceFirst("(?i)<head>", "<head>" + polyfillScript);
+++
+++            // DEBUG: Log the content around line 186 to identify the SyntaxError
+++            String[] lines = modifiedHtml.split("\\r?\\n");
+++            if (lines.length >= 180) {
+++                StringBuilder debugLog = new StringBuilder("--- HTML DEBUG (Lines 180-200) ---\n");
+++                for (int i = 180; i < Math.min(lines.length, 200); i++) {
+++                    debugLog.append(i + 1).append(": ").append(lines[i]).append("\n");
+++                }
+++                activity.logStatus(debugLog.toString());
+++            }
+++
+++            return new WebResourceResponse("text/html", "UTF-8", responseCode,
+++                    responseMessage != null ? responseMessage : "OK",
+++                    conn.getHeaderFields().entrySet().stream()
+++                            .filter(e -> e.getKey() != null && e.getValue() != null && !e.getValue().isEmpty())
+++                            .collect(java.util.stream.Collectors.toMap(java.util.Map.Entry::getKey,
+++                                    e -> e.getValue().get(0), (a, b) -> b)),
+++                    new ByteArrayInputStream(modifiedHtml.getBytes(StandardCharsets.UTF_8)));
+++
+++        } catch (Exception e) {
+++            activity.logStatus("Intercept Error: " + e.getMessage());
+++            e.printStackTrace();
+++        }
+++        return super.shouldInterceptRequest(view, request);
+++    }
+++
++     @Override
++     public void onPageFinished(WebView view, String url) {
++         super.onPageFinished(view, url);
++@@ -51,9 +203,12 @@
++                 "   try {" +
++                 "       var cfForm = document.getElementById('challenge-form');" +
++                 "       var cfSpinner = document.getElementById('cf-spinner');" +
++-                "       var isDetected = (cfForm != null || cfSpinner != null);" +
+++                "       var cfError = document.getElementById('challenge-error-text');" +
+++                "       var htmlContent = document.documentElement ? document.documentElement.innerHTML : '';" +
+++                "       var hasErrorText = htmlContent.indexOf('Enable JavaScript and cookies to continue') !== -1;" +
+++                "       var isDetected = (cfForm != null || cfSpinner != null || cfError != null || hasErrorText);" +
++                 "       window.Android.onCloudflareDetected(isDetected);" +
++-                "       if (!isDetected) {" +
+++                "       if (!isDetected && document.documentElement) {" +
++                 "           window.Android.onHtmlExtracted(document.documentElement.outerHTML, '');" +
++                 "       }" +
++                 "   } catch (e) {" +
++Index: .idea/deviceManager.xml
++IDEA additional info:
++Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
++<+>UTF-8
++===================================================================
++diff --git a/.idea/deviceManager.xml b/.idea/deviceManager.xml
++new file mode 100644
++--- /dev/null	(date 1764155149360)
+++++ b/.idea/deviceManager.xml	(date 1764155149360)
++@@ -0,0 +1,13 @@
+++<?xml version="1.0" encoding="UTF-8"?>
+++<project version="4">
+++  <component name="DeviceTable">
+++    <option name="columnSorters">
+++      <list>
+++        <ColumnSorterState>
+++          <option name="column" value="Name" />
+++          <option name="order" value="ASCENDING" />
+++        </ColumnSorterState>
+++      </list>
+++    </option>
+++  </component>
+++</project>
++\ No newline at end of file
++Index: app/src/main/java/com/webtest/PlayerActivity.java
++IDEA additional info:
++Subsystem: com.intellij.openapi.diff.impl.patch.BaseRevisionTextPatchEP
++<+>package com.webtest;\n\nimport android.net.Uri;\nimport android.os.Bundle;\nimport android.util.Log;\nimport android.view.View;\nimport android.widget.Toast;\n\nimport androidx.appcompat.app.AppCompatActivity;\nimport com.google.android.exoplayer2.ExoPlayer;\nimport com.google.android.exoplayer2.MediaItem;\nimport com.google.android.exoplayer2.source.MediaSource;\nimport com.google.android.exoplayer2.source.hls.HlsMediaSource;\nimport com.google.android.exoplayer2.ui.PlayerView;\nimport com.google.android.exoplayer2.upstream.DefaultHttpDataSource;\n\nimport java.util.HashMap;\nimport java.util.Map;\n\npublic class PlayerActivity extends AppCompatActivity {\n\n    private static final String TAG = \"PlayerActivity\";\n    private ExoPlayer player;\n    private PlayerView playerView;\n    private String videoUrl;\n    private String cookies;\n\n    @Override\n    protected void onCreate(Bundle savedInstanceState) {\n        super.onCreate(savedInstanceState);\n        setContentView(R.layout.activity_player);\n\n        playerView = findViewById(R.id.player_view);\n\n        // Get data from Intent\n        videoUrl = getIntent().getStringExtra(\"VIDEO_URL\");\n        cookies = getIntent().getStringExtra(\"COOKIES\");\n\n        if (videoUrl == null) {\n            Toast.makeText(this, \"No video URL provided\", Toast.LENGTH_SHORT).show();\n            finish();\n            return;\n        }\n\n        initializePlayer();\n    }\n\n    private void initializePlayer() {\n        if (player == null) {\n            // Configure HTTP Data Source with Cookies\n            Map<String, String> defaultRequestProperties = new HashMap<>();\n            if (cookies != null && !cookies.isEmpty()) {\n                defaultRequestProperties.put(\"Cookie\", cookies);\n                // Important: User-Agent must match what was used in WebView to pass Cloudflare\n                defaultRequestProperties.put(\"User-Agent\",\n                        \"Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36\");\n            }\n\n            DefaultHttpDataSource.Factory dataSourceFactory = new DefaultHttpDataSource.Factory()\n                    .setDefaultRequestProperties(defaultRequestProperties);\n\n            // Create Media Source using DefaultMediaSourceFactory (handles HLS, DASH, MP4,\n            // etc.)\n            MediaSource mediaSource = new com.google.android.exoplayer2.source.DefaultMediaSourceFactory(\n                    dataSourceFactory)\n                    .createMediaSource(MediaItem.fromUri(Uri.parse(videoUrl)));\n\n            player = new ExoPlayer.Builder(this).build();\n            playerView.setPlayer(player);\n            player.setMediaSource(mediaSource);\n            player.prepare();\n            player.setPlayWhenReady(true);\n        }\n    }\n\n    @Override\n    protected void onStop() {\n        super.onStop();\n        releasePlayer();\n    }\n\n    private void releasePlayer() {\n        if (player != null) {\n            player.release();\n            player = null;\n        }\n    }\n\n    @Override\n    public void onWindowFocusChanged(boolean hasFocus) {\n        super.onWindowFocusChanged(hasFocus);\n        if (hasFocus) {\n            hideSystemUi();\n        }\n    }\n\n    private void hideSystemUi() {\n        playerView.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LOW_PROFILE\n                | View.SYSTEM_UI_FLAG_FULLSCREEN\n                | View.SYSTEM_UI_FLAG_LAYOUT_STABLE\n                | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY\n                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION\n                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION);\n    }\n}\n
++Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
++<+>UTF-8
++===================================================================
++diff --git a/app/src/main/java/com/webtest/PlayerActivity.java b/app/src/main/java/com/webtest/PlayerActivity.java
++--- a/app/src/main/java/com/webtest/PlayerActivity.java	(revision e43063316e867d576524f30e17e3992d8d96e133)
+++++ b/app/src/main/java/com/webtest/PlayerActivity.java	(date 1764150109439)
++@@ -24,6 +24,8 @@
++     private PlayerView playerView;
++     private String videoUrl;
++     private String cookies;
+++    private String referer;
+++    private String userAgent;
++ 
++     @Override
++     protected void onCreate(Bundle savedInstanceState) {
++@@ -35,6 +37,13 @@
++         // Get data from Intent
++         videoUrl = getIntent().getStringExtra("VIDEO_URL");
++         cookies = getIntent().getStringExtra("COOKIES");
+++        referer = getIntent().getStringExtra("REFERER");
+++        userAgent = getIntent().getStringExtra("USER_AGENT");
+++
+++        // Fallback User-Agent if not provided
+++        if (userAgent == null || userAgent.isEmpty()) {
+++            userAgent = "Mozilla/5.0 (Linux; Android 8.0.0; Pixel 2 XL Build/OPD1.170816.004) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/65.0.3325.109 Mobile Safari/537.36";
+++        }
++ 
++         if (videoUrl == null) {
++             Toast.makeText(this, "No video URL provided", Toast.LENGTH_SHORT).show();
++@@ -47,17 +56,43 @@
++ 
++     private void initializePlayer() {
++         if (player == null) {
++-            // Configure HTTP Data Source with Cookies
++-            Map<String, String> defaultRequestProperties = new HashMap<>();
++-            if (cookies != null && !cookies.isEmpty()) {
++-                defaultRequestProperties.put("Cookie", cookies);
++-                // Important: User-Agent must match what was used in WebView to pass Cloudflare
++-                defaultRequestProperties.put("User-Agent",
++-                        "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36");
++-            }
++-
++-            DefaultHttpDataSource.Factory dataSourceFactory = new DefaultHttpDataSource.Factory()
++-                    .setDefaultRequestProperties(defaultRequestProperties);
+++            // Configure HTTP Data Source with Cookies and Unsafe SSL
+++            com.google.android.exoplayer2.upstream.DataSource.Factory dataSourceFactory;
+++
+++            try {
+++                // Create Unsafe OkHttpClient
+++                okhttp3.OkHttpClient client = getUnsafeOkHttpClient();
+++
+++                // Configure OkHttpDataSource
+++                dataSourceFactory = new com.google.android.exoplayer2.ext.okhttp.OkHttpDataSource.Factory(client)
+++                        .setUserAgent(userAgent);
+++
+++                // Add cookies and Referer if available
+++                Map<String, String> requestProperties = new HashMap<>();
+++                if (cookies != null && !cookies.isEmpty()) {
+++                    requestProperties.put("Cookie", cookies);
+++                }
+++                if (referer != null && !referer.isEmpty()) {
+++                    requestProperties.put("Referer", referer);
+++                }
+++
+++                if (!requestProperties.isEmpty()) {
+++                    ((com.google.android.exoplayer2.ext.okhttp.OkHttpDataSource.Factory) dataSourceFactory)
+++                            .setDefaultRequestProperties(requestProperties);
+++                }
+++
+++            } catch (Exception e) {
+++                // Fallback to DefaultHttpDataSource if OkHttp fails (should not happen)
+++                android.util.Log.e(TAG, "Failed to create OkHttpDataSource", e);
+++                Map<String, String> defaultRequestProperties = new HashMap<>();
+++                if (cookies != null && !cookies.isEmpty()) {
+++                    defaultRequestProperties.put("Cookie", cookies);
+++                    defaultRequestProperties.put("User-Agent",
+++                            "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36");
+++                }
+++                dataSourceFactory = new DefaultHttpDataSource.Factory()
+++                        .setDefaultRequestProperties(defaultRequestProperties);
+++            }
++ 
++             // Create Media Source using DefaultMediaSourceFactory (handles HLS, DASH, MP4,
++             // etc.)
++@@ -73,6 +108,43 @@
++         }
++     }
++ 
+++    private okhttp3.OkHttpClient getUnsafeOkHttpClient() {
+++        try {
+++            // Create a trust manager that does not validate certificate chains
+++            final javax.net.ssl.TrustManager[] trustAllCerts = new javax.net.ssl.TrustManager[] {
+++                    new javax.net.ssl.X509TrustManager() {
+++                        @Override
+++                        public void checkClientTrusted(java.security.cert.X509Certificate[] chain, String authType) {
+++                        }
+++
+++                        @Override
+++                        public void checkServerTrusted(java.security.cert.X509Certificate[] chain, String authType) {
+++                        }
+++
+++                        @Override
+++                        public java.security.cert.X509Certificate[] getAcceptedIssuers() {
+++                            return new java.security.cert.X509Certificate[] {};
+++                        }
+++                    }
+++            };
+++
+++            // Install the all-trusting trust manager
+++            final javax.net.ssl.SSLContext sslContext = javax.net.ssl.SSLContext.getInstance("SSL");
+++            sslContext.init(null, trustAllCerts, new java.security.SecureRandom());
+++
+++            // Create an ssl socket factory with our all-trusting manager
+++            final javax.net.ssl.SSLSocketFactory sslSocketFactory = sslContext.getSocketFactory();
+++
+++            okhttp3.OkHttpClient.Builder builder = new okhttp3.OkHttpClient.Builder();
+++            builder.sslSocketFactory(sslSocketFactory, (javax.net.ssl.X509TrustManager) trustAllCerts[0]);
+++            builder.hostnameVerifier((hostname, session) -> true);
+++
+++            return builder.build();
+++        } catch (Exception e) {
+++            throw new RuntimeException(e);
+++        }
+++    }
+++
++     @Override
++     protected void onStop() {
++         super.onStop();
+Index: .idea/deviceManager.xml
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/.idea/deviceManager.xml b/.idea/deviceManager.xml
+new file mode 100644
+--- /dev/null	(date 1764155525455)
++++ b/.idea/deviceManager.xml	(date 1764155525455)
+@@ -0,0 +1,13 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<project version="4">
++  <component name="DeviceTable">
++    <option name="columnSorters">
++      <list>
++        <ColumnSorterState>
++          <option name="column" value="Name" />
++          <option name="order" value="ASCENDING" />
++        </ColumnSorterState>
++      </list>
++    </option>
++  </component>
++</project>
+\ No newline at end of file
+Index: app/src/main/java/com/webtest/PlayerActivity.java
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.BaseRevisionTextPatchEP
+<+>package com.webtest;\n\nimport android.net.Uri;\nimport android.os.Bundle;\nimport android.util.Log;\nimport android.view.View;\nimport android.widget.Toast;\n\nimport androidx.appcompat.app.AppCompatActivity;\nimport com.google.android.exoplayer2.ExoPlayer;\nimport com.google.android.exoplayer2.MediaItem;\nimport com.google.android.exoplayer2.source.MediaSource;\nimport com.google.android.exoplayer2.source.hls.HlsMediaSource;\nimport com.google.android.exoplayer2.ui.PlayerView;\nimport com.google.android.exoplayer2.upstream.DefaultHttpDataSource;\n\nimport java.util.HashMap;\nimport java.util.Map;\n\npublic class PlayerActivity extends AppCompatActivity {\n\n    private static final String TAG = \"PlayerActivity\";\n    private ExoPlayer player;\n    private PlayerView playerView;\n    private String videoUrl;\n    private String cookies;\n\n    @Override\n    protected void onCreate(Bundle savedInstanceState) {\n        super.onCreate(savedInstanceState);\n        setContentView(R.layout.activity_player);\n\n        playerView = findViewById(R.id.player_view);\n\n        // Get data from Intent\n        videoUrl = getIntent().getStringExtra(\"VIDEO_URL\");\n        cookies = getIntent().getStringExtra(\"COOKIES\");\n\n        if (videoUrl == null) {\n            Toast.makeText(this, \"No video URL provided\", Toast.LENGTH_SHORT).show();\n            finish();\n            return;\n        }\n\n        initializePlayer();\n    }\n\n    private void initializePlayer() {\n        if (player == null) {\n            // Configure HTTP Data Source with Cookies\n            Map<String, String> defaultRequestProperties = new HashMap<>();\n            if (cookies != null && !cookies.isEmpty()) {\n                defaultRequestProperties.put(\"Cookie\", cookies);\n                // Important: User-Agent must match what was used in WebView to pass Cloudflare\n                defaultRequestProperties.put(\"User-Agent\",\n                        \"Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36\");\n            }\n\n            DefaultHttpDataSource.Factory dataSourceFactory = new DefaultHttpDataSource.Factory()\n                    .setDefaultRequestProperties(defaultRequestProperties);\n\n            // Create Media Source using DefaultMediaSourceFactory (handles HLS, DASH, MP4,\n            // etc.)\n            MediaSource mediaSource = new com.google.android.exoplayer2.source.DefaultMediaSourceFactory(\n                    dataSourceFactory)\n                    .createMediaSource(MediaItem.fromUri(Uri.parse(videoUrl)));\n\n            player = new ExoPlayer.Builder(this).build();\n            playerView.setPlayer(player);\n            player.setMediaSource(mediaSource);\n            player.prepare();\n            player.setPlayWhenReady(true);\n        }\n    }\n\n    @Override\n    protected void onStop() {\n        super.onStop();\n        releasePlayer();\n    }\n\n    private void releasePlayer() {\n        if (player != null) {\n            player.release();\n            player = null;\n        }\n    }\n\n    @Override\n    public void onWindowFocusChanged(boolean hasFocus) {\n        super.onWindowFocusChanged(hasFocus);\n        if (hasFocus) {\n            hideSystemUi();\n        }\n    }\n\n    private void hideSystemUi() {\n        playerView.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LOW_PROFILE\n                | View.SYSTEM_UI_FLAG_FULLSCREEN\n                | View.SYSTEM_UI_FLAG_LAYOUT_STABLE\n                | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY\n                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION\n                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION);\n    }\n}\n
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/app/src/main/java/com/webtest/PlayerActivity.java b/app/src/main/java/com/webtest/PlayerActivity.java
+--- a/app/src/main/java/com/webtest/PlayerActivity.java	(revision e43063316e867d576524f30e17e3992d8d96e133)
++++ b/app/src/main/java/com/webtest/PlayerActivity.java	(date 1764162321713)
+@@ -24,6 +24,8 @@
+     private PlayerView playerView;
+     private String videoUrl;
+     private String cookies;
++    private String referer;
++    private String userAgent;
+ 
+     @Override
+     protected void onCreate(Bundle savedInstanceState) {
+@@ -35,6 +37,13 @@
+         // Get data from Intent
+         videoUrl = getIntent().getStringExtra("VIDEO_URL");
+         cookies = getIntent().getStringExtra("COOKIES");
++        referer = getIntent().getStringExtra("REFERER");
++        userAgent = getIntent().getStringExtra("USER_AGENT");
++
++        // Fallback User-Agent if not provided
++        if (userAgent == null || userAgent.isEmpty()) {
++            userAgent = "Mozilla/5.0 (Linux; Android 8.0.0; Pixel 2 XL Build/OPD1.170816.004) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/65.0.3325.109 Mobile Safari/537.36";
++        }
+ 
+         if (videoUrl == null) {
+             Toast.makeText(this, "No video URL provided", Toast.LENGTH_SHORT).show();
+@@ -42,25 +51,140 @@
+             return;
+         }
+ 
++        // Log what we received
++        Log.d(TAG, "Video URL: " + videoUrl);
++        Log.d(TAG, "Cookies received: " + (cookies != null ? cookies : "null"));
++        Log.d(TAG, "Referer: " + (referer != null ? referer : "null"));
++        Log.d(TAG, "User-Agent: " + userAgent);
++
++        // Check if we have captured headers from WebView
++        android.os.Bundle capturedHeadersBundle = getIntent().getBundleExtra("CAPTURED_HEADERS");
++        if (capturedHeadersBundle != null) {
++            Log.d(TAG, "Using " + capturedHeadersBundle.size() + " captured headers from WebView");
++        } else {
++            Log.d(TAG, "No captured headers available, will use default headers");
++        }
++
++        // Initialize player immediately - hidden WebView was causing lifecycle issues
+         initializePlayer();
+     }
+ 
+     private void initializePlayer() {
+         if (player == null) {
+-            // Configure HTTP Data Source with Cookies
+-            Map<String, String> defaultRequestProperties = new HashMap<>();
+-            if (cookies != null && !cookies.isEmpty()) {
+-                defaultRequestProperties.put("Cookie", cookies);
+-                // Important: User-Agent must match what was used in WebView to pass Cloudflare
+-                defaultRequestProperties.put("User-Agent",
+-                        "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36");
+-            }
+-
+-            DefaultHttpDataSource.Factory dataSourceFactory = new DefaultHttpDataSource.Factory()
+-                    .setDefaultRequestProperties(defaultRequestProperties);
++            com.google.android.exoplayer2.upstream.DataSource.Factory dataSourceFactory;
++
++            try {
++                // Initialize Cronet Engine
++                // Cronet uses the same network stack as Chrome/WebView
++                // This is CRITICAL for bypassing TLS fingerprinting and HTTP/3 requirements
++                org.chromium.net.CronetEngine.Builder cronetBuilder = new org.chromium.net.CronetEngine.Builder(this);
++                cronetBuilder.setUserAgent(userAgent); // Set UA at engine level
++                cronetBuilder.enableHttp2(true);
++                cronetBuilder.enableQuic(true); // Enable QUIC/HTTP3
++                org.chromium.net.CronetEngine cronetEngine = cronetBuilder.build();
++
++                // Create CronetDataSource Factory
++                // We use the Cronet extension for ExoPlayer
++                dataSourceFactory = new com.google.android.exoplayer2.ext.cronet.CronetDataSource.Factory(
++                        cronetEngine,
++                        java.util.concurrent.Executors.newSingleThreadExecutor());
++
++                // Add all necessary headers for Cloudflare bypass
++                Map<String, String> requestProperties = new HashMap<>();
++
++                // 1. Add Captured Headers (Referer, Origin, etc.)
++                android.os.Bundle capturedHeadersBundle = getIntent().getBundleExtra("CAPTURED_HEADERS");
++                if (capturedHeadersBundle != null && !capturedHeadersBundle.isEmpty()) {
++                    Log.d(TAG, "Using captured WebView headers");
++                    for (String key : capturedHeadersBundle.keySet()) {
++                        String value = capturedHeadersBundle.getString(key);
++                        if (value != null) {
++                            // Skip User-Agent as it's set in CronetEngine
++                            if (key.equalsIgnoreCase("User-Agent"))
++                                continue;
++                            // Skip Cookie as we add it manually below
++                            if (key.equalsIgnoreCase("Cookie"))
++                                continue;
++
++                            requestProperties.put(key, value);
++                        }
++                    }
++                }
++
++                // 2. Add Cookies (CRITICAL: Must be added manually as they aren't in captured
++                // headers)
++                if (cookies != null && !cookies.isEmpty()) {
++                    requestProperties.put("Cookie", cookies);
++                    Log.d(TAG, "Added Cookie header: "
++                            + (cookies.length() > 20 ? cookies.substring(0, 20) + "..." : cookies));
++                } else {
++                    // Try to fetch from CookieManager if not passed in Intent
++                    try {
++                        String videoDomain = Uri.parse(videoUrl).getHost();
++                        if (videoDomain != null) {
++                            String fetchedCookies = android.webkit.CookieManager.getInstance()
++                                    .getCookie("https://" + videoDomain);
++                            if (fetchedCookies != null && !fetchedCookies.isEmpty()) {
++                                requestProperties.put("Cookie", fetchedCookies);
++                                Log.d(TAG, "Fetched and added Cookie header for " + videoDomain);
++                            }
++                        }
++                    } catch (Exception e) {
++                        Log.e(TAG, "Failed to fetch cookies", e);
++                    }
++                }
++
++                // 3. Add Missing Standard Headers (if not already present)
++                if (!requestProperties.containsKey("Accept-Language")) {
++                    requestProperties.put("Accept-Language", "en-US,en;q=0.9");
++                }
++
++                // REMOVED: Sec-Fetch headers might be causing issues if they don't match
++                // exactly
++                // what the server expects or what Cronet sends natively.
++
++                // Ensure Referer is set if missing
++                if (!requestProperties.containsKey("Referer") && referer != null) {
++                    requestProperties.put("Referer", referer);
++                }
++
++                // CRITICAL: Ensure User-Agent matches captured one if available
++                if (capturedHeadersBundle != null) {
++                    String capturedUA = capturedHeadersBundle.getString("User-Agent");
++                    if (capturedUA != null && !capturedUA.isEmpty()) {
++                        // Reset UA on Cronet builder if possible, or just log it
++                        Log.d(TAG, "Captured User-Agent: " + capturedUA);
++                        // Note: Cronet UA is set in builder, we can't change it here easily
++                        // but we initialized it with 'userAgent' which was passed from MainActivity
++                    }
++                }
++
++                // Log final headers
++                Log.d(TAG, "=== FINAL HEADERS START ===");
++                for (Map.Entry<String, String> entry : requestProperties.entrySet()) {
++                    Log.d(TAG, entry.getKey() + ": " + entry.getValue());
++                }
++                Log.d(TAG, "=== FINAL HEADERS END ===");
++
++                // Set all request properties
++                ((com.google.android.exoplayer2.ext.cronet.CronetDataSource.Factory) dataSourceFactory)
++                        .setDefaultRequestProperties(requestProperties);
++
++                Log.d(TAG, "ExoPlayer configured with Cronet and " + requestProperties.size() + " headers");
++
++            } catch (Exception e) {
++                // Fallback to DefaultHttpDataSource if Cronet fails
++                Log.e(TAG, "Failed to create CronetDataSource", e);
++                Map<String, String> defaultRequestProperties = new HashMap<>();
++                if (cookies != null && !cookies.isEmpty()) {
++                    defaultRequestProperties.put("Cookie", cookies);
++                }
++                defaultRequestProperties.put("User-Agent", userAgent);
++                dataSourceFactory = new DefaultHttpDataSource.Factory()
++                        .setDefaultRequestProperties(defaultRequestProperties);
++            }
+ 
+-            // Create Media Source using DefaultMediaSourceFactory (handles HLS, DASH, MP4,
+-            // etc.)
++            // Create Media Source using DefaultMediaSourceFactory
+             MediaSource mediaSource = new com.google.android.exoplayer2.source.DefaultMediaSourceFactory(
+                     dataSourceFactory)
+                     .createMediaSource(MediaItem.fromUri(Uri.parse(videoUrl)));
+@@ -73,6 +197,8 @@
+         }
+     }
+ 
++    // Removed getUnsafeOkHttpClient as we are using Cronet now
++
+     @Override
+     protected void onStop() {
+         super.onStop();

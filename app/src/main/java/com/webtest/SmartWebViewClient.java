@@ -6,6 +6,13 @@ import android.webkit.CookieManager;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.webkit.WebResourceResponse;
+import java.io.ByteArrayInputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.Scanner;
 import java.util.regex.Pattern;
 
 public class SmartWebViewClient extends WebViewClient {
@@ -17,9 +24,12 @@ public class SmartWebViewClient extends WebViewClient {
             Pattern.CASE_INSENSITIVE);
     private static final Pattern SEGMENT_PATTERN = Pattern.compile(".*\\.(ts|m4s)(\\?.*)?$", Pattern.CASE_INSENSITIVE);
 
-    public SmartWebViewClient(MainActivity activity, String originalDomain) {
+    private final String userAgent;
+
+    public SmartWebViewClient(MainActivity activity, String originalDomain, String userAgent) {
         this.activity = activity;
         this.originalDomain = originalDomain;
+        this.userAgent = userAgent;
     }
 
     @Override
@@ -27,11 +37,21 @@ public class SmartWebViewClient extends WebViewClient {
         String url = request.getUrl().toString();
         String host = request.getUrl().getHost();
 
-        if (host != null && !host.contains(originalDomain)) {
-            activity.showRedirectionDialog(url);
-            return true; // Block loading until user approves
+        // 1. Block any non-HTTP/HTTPS URLs (market://, intent://, etc.)
+        if (!url.startsWith("http://") && !url.startsWith("https://")) {
+            activity.logStatus("BLOCKED non-HTTP URL: " + url);
+            return true; // Block the navigation
         }
-        return false;
+
+        // 2. Check if this is the same domain (or subdomain) as the original
+        if (host != null && host.contains(originalDomain)) {
+            // Same domain - allow navigation
+            return false;
+        }
+
+        // 3. External domain - ask for user confirmation
+        activity.showRedirectionDialog(url);
+        return true; // Block until user approves
     }
 
     @Override
@@ -41,26 +61,199 @@ public class SmartWebViewClient extends WebViewClient {
     }
 
     @Override
+    public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+        String url = request.getUrl().toString();
+
+        // INTERCEPT AND PROXY VIDEO REQUESTS
+        // Check if this is a video/playlist request
+        if (url.contains(".m3u8") || url.contains(".mpd") || url.contains(".mp4") ||
+                url.contains("/hls/") || url.contains("/dash/")) {
+
+            activity.logStatus("Intercepting video request: " + url);
+
+            // Capture the actual headers from this request
+            java.util.Map<String, String> headers = request.getRequestHeaders();
+
+            if (headers != null && !headers.isEmpty()) {
+                // Store headers for this video URL
+                activity.storeVideoHeaders(url, headers);
+                activity.logStatus("Stored " + headers.size() + " headers for video");
+            }
+
+            // For WebView-backed DataSource, we MUST allow the request to proceed
+            // so that our JS fetcher (XHR) can succeed.
+            // We also notify the activity that a video was detected, but we don't block it.
+            activity.onVideoDetected(url);
+            return null;
+        }
+
+        // 2. Filter out common resources to avoid unnecessary network requests
+        if (isCommonResource(url)) {
+            return super.shouldInterceptRequest(view, request);
+        }
+
+        // 3. Slow Path: Check Content-Type via HEAD request
+        // This handles video URLs that don't have standard extensions
+        try {
+            String cookies = CookieManager.getInstance().getCookie(url);
+            String contentType = getContentType(url, cookies, userAgent);
+
+            if (contentType != null) {
+                String lowerType = contentType.toLowerCase();
+                if (lowerType.startsWith("video/") ||
+                        lowerType.equals("application/vnd.apple.mpegurl") ||
+                        lowerType.equals("application/x-mpegurl") ||
+                        lowerType.equals("application/dash+xml")) {
+
+                    activity.logStatus("Detected video via Content-Type: " + contentType);
+                    activity.onVideoDetected(url);
+                    return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream("".getBytes()));
+                }
+            }
+        } catch (Exception e) {
+            // Ignore errors during detection
+        }
+
+        // Block beacon.min.js to prevent CORS errors
+        if (url.contains("beacon.min.js")) {
+            activity.logStatus("Blocking beacon.min.js");
+            return new WebResourceResponse("text/javascript", "UTF-8", null);
+        }
+
+        // Let WebView handle everything else natively
+        return super.shouldInterceptRequest(view, request);
+    }
+
+    // Helper to check for common non-video resources
+    private boolean isCommonResource(String url) {
+        String lowerUrl = url.toLowerCase();
+        return lowerUrl.endsWith(".js") || lowerUrl.endsWith(".css") ||
+                lowerUrl.endsWith(".png") || lowerUrl.endsWith(".jpg") ||
+                lowerUrl.endsWith(".jpeg") || lowerUrl.endsWith(".gif") ||
+                lowerUrl.endsWith(".svg") || lowerUrl.endsWith(".ico") ||
+                lowerUrl.endsWith(".woff") || lowerUrl.endsWith(".woff2") ||
+                lowerUrl.endsWith(".ttf") || lowerUrl.endsWith(".json") ||
+                lowerUrl.endsWith(".xml") || lowerUrl.endsWith(".html") ||
+                lowerUrl.endsWith(".htm");
+    }
+
+    // Helper to perform HEAD request
+    private String getContentType(String urlString, String cookies, String userAgent) {
+        try {
+            URL url = new URL(urlString);
+            HttpURLConnection connection = (HttpURLConnection) url.openConnection();
+            connection.setRequestMethod("HEAD");
+            connection.setConnectTimeout(3000); // Short timeout
+            connection.setReadTimeout(3000);
+            if (userAgent != null) {
+                connection.setRequestProperty("User-Agent", userAgent);
+            }
+            if (cookies != null) {
+                connection.setRequestProperty("Cookie", cookies);
+            }
+            connection.connect();
+            String contentType = connection.getContentType();
+            connection.disconnect();
+            return contentType;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    @Override
     public void onPageFinished(WebView view, String url) {
         super.onPageFinished(view, url);
         activity.logStatus("Page Finished: " + url);
 
-        // Inject JS to check for Cloudflare DOM elements
-        // Cookie check is done in Java (CookieManager) to support HttpOnly cookies
-        String js = "javascript:(function() {" +
-                "   try {" +
-                "       var cfForm = document.getElementById('challenge-form');" +
-                "       var cfSpinner = document.getElementById('cf-spinner');" +
-                "       var isDetected = (cfForm != null || cfSpinner != null);" +
-                "       window.Android.onCloudflareDetected(isDetected);" +
-                "       if (!isDetected) {" +
-                "           window.Android.onHtmlExtracted(document.documentElement.outerHTML, '');" +
-                "       }" +
-                "   } catch (e) {" +
-                "       console.error('JS Error:', e);" +
-                "   }" +
-                "})()";
-        view.evaluateJavascript(js, null);
+        // Inject AndroidFetcher JavaScript
+        view.postDelayed(() -> {
+            String fetcherJs = "javascript:(function() {" +
+                    "  window.AndroidFetcher = {" +
+                    "    fetch: function(id, url) {" +
+                    "      console.log('AndroidFetcher: Fetching', id, url);" +
+                    "      var xhr = new XMLHttpRequest();" +
+                    "      xhr.responseType = 'arraybuffer';" +
+                    "      xhr.onreadystatechange = function() {" +
+                    "        if (xhr.readyState === 4) {" +
+                    "          if (xhr.status === 200) {" +
+                    "            var bytes = new Uint8Array(xhr.response);" +
+                    "            var binary = '';" +
+                    "            var len = bytes.byteLength;" +
+                    "            for (var i = 0; i < len; i++) {" +
+                    "              binary += String.fromCharCode(bytes[i]);" +
+                    "            }" +
+                    "            /* Send in chunks to avoid memory limits */" +
+                    "            var chunkSize = 1024 * 1024; /* 1MB chunks */" +
+                    "            for (var i = 0; i < len; i += chunkSize) {" +
+                    "              var chunk = binary.substring(i, Math.min(i + chunkSize, len));" +
+                    "              var base64 = btoa(chunk);" +
+                    "              AndroidFetcherBridge.onFetchData(id.toString(), base64);" +
+                    "            }" +
+                    "            AndroidFetcherBridge.onFetchComplete(id.toString(), len.toString());" +
+                    "            console.log('AndroidFetcher: Complete', id, len);" +
+                    "          } else {" +
+                    "            AndroidFetcherBridge.onFetchError(id.toString(), 'HTTP ' + xhr.status);" +
+                    "          }" +
+                    "        }" +
+                    "      };" +
+                    "      xhr.onerror = function() {" +
+                    "        AndroidFetcherBridge.onFetchError(id.toString(), 'Network error');" +
+                    "      };" +
+                    "      xhr.open('GET', url);" +
+                    "      xhr.send();" +
+                    "    }" +
+                    "  };" +
+                    "  console.log('AndroidFetcher initialized');" +
+                    "})();";
+
+            view.evaluateJavascript(fetcherJs, null);
+        }, 500);
+
+        // Wait 2 seconds for Cloudflare's JavaScript to execute and set cookies
+        view.postDelayed(() -> {
+            // Inject JS to check for Cloudflare DOM elements AND scan for video tags
+            // Cookie check is done in Java (CookieManager) to support HttpOnly cookies
+            String js = "javascript:(function() {" +
+                    "   try {" +
+                    "       /* Cloudflare Detection */" +
+                    "       var cfForm = document.getElementById('challenge-form');" +
+                    "       var cfSpinner = document.getElementById('cf-spinner');" +
+                    "       var cfError = document.getElementById('challenge-error-text');" +
+                    "       var htmlContent = document.documentElement ? document.documentElement.innerHTML : '';" +
+                    "       var hasErrorText = htmlContent.indexOf('Enable JavaScript and cookies to continue') !== -1;"
+                    +
+                    "       var isDetected = (cfForm != null || cfSpinner != null || cfError != null || hasErrorText);"
+                    +
+                    "       window.Android.onCloudflareDetected(isDetected);" +
+                    "       if (!isDetected && document.documentElement) {" +
+                    "           window.Android.onHtmlExtracted(document.documentElement.outerHTML, '');" +
+                    "       }" +
+                    "" +
+                    "       /* Video Tag Detection */" +
+                    "       function checkVideoTags() {" +
+                    "           var videos = document.getElementsByTagName('video');" +
+                    "           for (var i = 0; i < videos.length; i++) {" +
+                    "               var src = videos[i].currentSrc || videos[i].src;" +
+                    "               if (src) {" +
+                    "                   window.Android.onVideoElementDetected(src);" +
+                    "               }" +
+                    "           }" +
+                    "       }" +
+                    "       /* Run immediately */" +
+                    "       checkVideoTags();" +
+                    "" +
+                    "       /* Observe for new video tags */" +
+                    "       var observer = new MutationObserver(function(mutations) {" +
+                    "           checkVideoTags();" +
+                    "       });" +
+                    "       observer.observe(document.body, { childList: true, subtree: true });" +
+                    "" +
+                    "   } catch (e) {" +
+                    "       console.error('JS Error:', e);" +
+                    "   }" +
+                    "})()";
+            view.evaluateJavascript(js, null);
+        }, 2000); // Wait 2 seconds for Cloudflare challenge to complete
     }
 
     @Override
@@ -79,8 +272,6 @@ public class SmartWebViewClient extends WebViewClient {
     @Override
     public void onLoadResource(WebView view, String url) {
         super.onLoadResource(view, url);
-        if (VIDEO_PATTERN.matcher(url).matches() && !SEGMENT_PATTERN.matcher(url).matches()) {
-            activity.onVideoDetected(url);
-        }
+        // Removed redundant detection to avoid double-firing
     }
 }
