@@ -211,10 +211,10 @@ public class SmartWebViewClient extends WebViewClient {
 
         // Wait 2 seconds for Cloudflare's JavaScript to execute and set cookies
         view.postDelayed(() -> {
-            // Inject JS to check for Cloudflare DOM elements AND scan for video tags
-            // Cookie check is done in Java (CookieManager) to support HttpOnly cookies
             String js = "javascript:(function() {" +
                     "   try {" +
+                    "       console.log('[IframeMonitor] Starting iframe monitor');" +
+                    "" +
                     "       /* Cloudflare Detection */" +
                     "       var cfForm = document.getElementById('challenge-form');" +
                     "       var cfSpinner = document.getElementById('cf-spinner');" +
@@ -229,30 +229,125 @@ public class SmartWebViewClient extends WebViewClient {
                     "           window.Android.onHtmlExtracted(document.documentElement.outerHTML, '');" +
                     "       }" +
                     "" +
-                    "       /* Video Tag Detection */" +
-                    "       function checkVideoTags() {" +
-                    "           var videos = document.getElementsByTagName('video');" +
-                    "           for (var i = 0; i < videos.length; i++) {" +
-                    "               var src = videos[i].currentSrc || videos[i].src;" +
-                    "               if (src) {" +
-                    "                   window.Android.onVideoElementDetected(src);" +
+                    "       /* Iframe Fullscreen System */" +
+                    "       var fullscreenIframe = null;" +
+                    "" +
+                    "       function enterFullscreen(iframe) {" +
+                    "           if (!iframe || fullscreenIframe) return;" +
+                    "           console.log('[IframeMonitor] Entering fullscreen for:', iframe.src);" +
+                    "           fullscreenIframe = iframe;" +
+                    "           " +
+                    "           iframe.dataset.origPos = iframe.style.position || '';" +
+                    "           iframe.dataset.origTop = iframe.style.top || '';" +
+                    "           iframe.dataset.origLeft = iframe.style.left || '';" +
+                    "           iframe.dataset.origWidth = iframe.style.width || '';" +
+                    "           iframe.dataset.origHeight = iframe.style.height || '';" +
+                    "           iframe.dataset.origZIndex = iframe.style.zIndex || '';" +
+                    "           " +
+                    "           iframe.style.position = 'fixed';" +
+                    "           iframe.style.top = '0px';" +
+                    "           iframe.style.left = '0px';" +
+                    "           iframe.style.width = '100vw';" +
+                    "           iframe.style.height = '100vh';" +
+                    "           iframe.style.zIndex = '999999';" +
+                    "           iframe.style.border = 'none';" +
+                    "           document.body.style.overflow = 'hidden';" +
+                    "       }" +
+                    "" +
+                    "       function exitFullscreen() {" +
+                    "           if (!fullscreenIframe) return;" +
+                    "           console.log('[IframeMonitor] Exiting fullscreen');" +
+                    "           " +
+                    "           var iframe = fullscreenIframe;" +
+                    "           iframe.style.position = iframe.dataset.origPos;" +
+                    "           iframe.style.top = iframe.dataset.origTop;" +
+                    "           iframe.style.left = iframe.dataset.origLeft;" +
+                    "           iframe.style.width = iframe.dataset.origWidth;" +
+                    "           iframe.style.height = iframe.dataset.origHeight;" +
+                    "           iframe.style.zIndex = iframe.dataset.origZIndex;" +
+                    "           document.body.style.overflow = '';" +
+                    "           fullscreenIframe = null;" +
+                    "       }" +
+                    "" +
+                    "       function isVideoIframe(iframe) {" +
+                    "           var src = (iframe.src || '').toLowerCase();" +
+                    "           return src.indexOf('player') >= 0 || src.indexOf('embed') >= 0 || " +
+                    "                  src.indexOf('video') >= 0 || src.indexOf('dood') >= 0 || " +
+                    "                  src.indexOf('stream') >= 0 || src.indexOf('/e/') >= 0 || " +
+                    "                  src.indexOf('/v/') >= 0 || src.indexOf('/play') >= 0;" +
+                    "       }" +
+                    "" +
+                    "       function setupIframe(iframe) {" +
+                    "           if (iframe.dataset.fsSetup) return;" +
+                    "           iframe.dataset.fsSetup = 'true';" +
+                    "           " +
+                    "           if (isVideoIframe(iframe)) {" +
+                    "               console.log('[IframeMonitor] Found video iframe:', iframe.src);" +
+                    "               " +
+                    "               iframe.addEventListener('click', function() {" +
+                    "                   setTimeout(function() { enterFullscreen(iframe); }, 100);" +
+                    "               });" +
+                    "               " +
+                    "               try {" +
+                    "                   var iframeDoc = iframe.contentDocument || iframe.contentWindow.document;" +
+                    "                   if (iframeDoc) {" +
+                    "                       var videos = iframeDoc.getElementsByTagName('video');" +
+                    "                       console.log('[IframeMonitor] Found', videos.length, 'videos in iframe');" +
+                    "                       for (var i = 0; i < videos.length; i++) {" +
+                    "                           videos[i].addEventListener('play', function() {" +
+                    "                               console.log('[IframeMonitor] Video playing');" +
+                    "                               enterFullscreen(iframe);" +
+                    "                           });" +
+                    "                       }" +
+                    "                   }" +
+                    "               } catch (e) {" +
+                    "                   console.log('[IframeMonitor] Cross-origin iframe, using click fallback');" +
                     "               }" +
                     "           }" +
                     "       }" +
-                    "       /* Run immediately */" +
-                    "       checkVideoTags();" +
                     "" +
-                    "       /* Observe for new video tags */" +
+                    "       function scanIframes() {" +
+                    "           var iframes = document.getElementsByTagName('iframe');" +
+                    "           console.log('[IframeMonitor] Scanning', iframes.length, 'iframes');" +
+                    "           for (var i = 0; i < iframes.length; i++) {" +
+                    "               setupIframe(iframes[i]);" +
+                    "           }" +
+                    "       }" +
+                    "" +
+                    "       scanIframes();" +
+                    "" +
                     "       var observer = new MutationObserver(function(mutations) {" +
-                    "           checkVideoTags();" +
+                    "           mutations.forEach(function(mutation) {" +
+                    "               if (mutation.type === 'childList') {" +
+                    "                   scanIframes();" +
+                    "               } else if (mutation.type === 'attributes' && mutation.attributeName === 'src') {" +
+                    "                   var iframe = mutation.target;" +
+                    "                   if (iframe.tagName === 'IFRAME' && isVideoIframe(iframe)) {" +
+                    "                       console.log('[IframeMonitor] Iframe src changed to:', iframe.src);" +
+                    "                       setTimeout(function() { enterFullscreen(iframe); }, 500);" +
+                    "                   }" +
+                    "               }" +
+                    "           });" +
                     "       });" +
-                    "       observer.observe(document.body, { childList: true, subtree: true });" +
+                    "       observer.observe(document.body, { " +
+                    "           childList: true, " +
+                    "           subtree: true, " +
+                    "           attributes: true, " +
+                    "           attributeFilter: ['src']" +
+                    "       });" +
+                    "" +
+                    "       window.addEventListener('popstate', exitFullscreen);" +
+                    "       console.log('[IframeMonitor] Monitor initialized');" +
                     "" +
                     "   } catch (e) {" +
-                    "       console.error('JS Error:', e);" +
+                    "       console.error('[IframeMonitor] Error:', e.message, e.stack);" +
                     "   }" +
-                    "})()";
-            view.evaluateJavascript(js, null);
+                    "})();";
+
+            android.util.Log.d("SmartWebViewClient", "Injecting IframeMonitor script for: " + url);
+            view.evaluateJavascript(js, result -> {
+                android.util.Log.d("SmartWebViewClient", "IframeMonitor script result: " + result);
+            });
         }, 2000); // Wait 2 seconds for Cloudflare challenge to complete
     }
 
